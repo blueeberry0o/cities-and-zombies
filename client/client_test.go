@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -27,20 +28,38 @@ func snapshot(w, h int32, cX, cY, cW, cH int32) contract.WorldSnapshot {
 }
 
 // stripEscapes removes every ANSI escape sequence (CSI ... final byte)
-// from a frame, leaving only the glyph stream the user would see.
+// from a frame, leaving only the glyph stream the user would see. CSI
+// grammar (ECMA-48): after ESC[, parameter bytes 0x30..0x3F and
+// intermediate bytes 0x20..0x2F may follow; the sequence ends at the first
+// FINAL byte 0x40..0x7E. ('[' itself is 0x5B, a valid final byte, so the
+// opening bracket must be consumed before any range check.)
 func stripEscapes(frame string) string {
 	var b strings.Builder
 	inEscape := false
+	afterESC := false
 	for _, r := range frame {
 		if inEscape {
-			// CSI sequences end with a byte in @..~ (0x40-0x7E).
-			if r >= 0x40 && r <= 0x7E {
+			if afterESC {
+				// The byte right after ESC: for CSI it is '['. It lies in
+				// the FINAL-byte range too, so consume it explicitly
+				// before any range check.
+				afterESC = false
+				continue
+			}
+			// Parameter bytes 0x30..0x3F ('0'-'9', ':', ';', '<', '=',
+			// '>', '?') and intermediates 0x20..0x2F continue the
+			// sequence; the first byte in 0x40..0x7E terminates it.
+			if (r >= 0x30 && r <= 0x3f) || (r >= 0x20 && r <= 0x2f) {
+				continue
+			}
+			if r >= 0x40 && r <= 0x7e {
 				inEscape = false
 			}
 			continue
 		}
 		if r == 0x1b {
 			inEscape = true
+			afterESC = true
 			continue
 		}
 		b.WriteRune(r)
@@ -48,11 +67,32 @@ func stripEscapes(frame string) string {
 	return b.String()
 }
 
-// countNonEscapedCells returns the number of ' ' (cell) glyphs in a frame,
-// i.e. glyphs that survive as visible cells rather than escape sequences.
+// countNonEscapedCells returns the number of ' ' (cell) glyphs in a frame's
+// GRID SECTION (the status line trails the frame and is not a grid row).
 func countNonEscapedCells(frame string) int {
-	// Strip every escape sequence (CSI ... final byte), then count spaces.
-	return strings.Count(stripEscapes(frame), " ")
+	// Strip every escape sequence (CSI ... final byte), then count spaces
+	// in the grid lines only.
+	grid, _ := gridAndStatusLines(frame)
+	return strings.Count(strings.Join(grid, "\n"), " ")
+}
+
+// gridAndStatusLines splits a frame into its GRID lines and its trailing
+// STATUS line. Frames are hide → clear/home → grid rows (one per line, no
+// trailing newline on the last grid row) → newline → plain status line →
+// reset/show. After stripping escapes, the status line is the last line.
+func gridAndStatusLines(frame string) (grid []string, status string) {
+	lines := strings.Split(stripEscapes(frame), "\n")
+	if len(lines) < 2 {
+		return lines, ""
+	}
+	return lines[:len(lines)-1], lines[len(lines)-1]
+}
+
+// statusFor returns a snapshot carrying the given HUD fields (tick,
+// wave, alive zombies) on top of the fixture grid. Fixture data.
+func statusFor(s contract.WorldSnapshot, tick, wave, alive int64) contract.WorldSnapshot {
+	s.Tick, s.Wave, s.AliveZombies = tick, wave, alive
+	return s
 }
 
 // newColorRenderer returns a renderer in forced color mode. Detection is
@@ -233,7 +273,8 @@ func TestANSIFullGridWhenTerminalFits(t *testing.T) {
 			if n := strings.Count(frame, "#"); n != 7*5 {
 				t.Errorf("'#' glyphs = %d, want %d", n, 7*5)
 			}
-			if n := strings.Count(frame, " "); n != 200*150-7*5 {
+			grid, _ := gridAndStatusLines(out.String())
+			if n := strings.Count(strings.Join(grid, "\n"), " "); n != 200*150-7*5 {
 				t.Errorf("space glyphs = %d, want %d", n, 200*150-7*5)
 			}
 		})
@@ -314,11 +355,13 @@ func TestNoColorModeCityIsShapeNotColor(t *testing.T) {
 		t.Error("no-color frame must not contain SGR color codes")
 	}
 	// The city cluster must be identifiable as a block of '#': exactly
-	// 7*5 hash glyphs, and every glyph accounted for (35 '#' + spaces).
+	// 7*5 hash glyphs, and every GRID glyph accounted for (35 '#' +
+	// spaces; the status line is extra output below the grid).
 	if n := strings.Count(frame, "#"); n != 7*5 {
 		t.Errorf("'#' glyphs = %d, want %d", n, 7*5)
 	}
-	if n := strings.Count(frame, " "); n != 200*150-7*5 {
+	grid, _ := gridAndStatusLines(out.String())
+	if n := strings.Count(strings.Join(grid, "\n"), " "); n != 200*150-7*5 {
 		t.Errorf("space glyphs = %d, want %d", n, 200*150-7*5)
 	}
 	// Frame structure is unchanged: hide cursor first, reset+show last.
@@ -406,8 +449,10 @@ func TestNoColorModeZombiesAreGlyphZ(t *testing.T) {
 	if n := strings.Count(frame, "#"); n != 6 {
 		t.Errorf("'#' glyphs = %d, want 6", n)
 	}
-	// Every cell is accounted for: 50 cells = len(zombies) 'z' + 6 '#' + spaces.
-	if n := strings.Count(frame, " "); n != 50-len(zombies)-6 {
+	// Every GRID cell is accounted for: 50 cells = len(zombies) 'z' +
+	// 6 '#' + spaces (the status line is extra output, not a grid row).
+	grid, _ := gridAndStatusLines(out.String())
+	if n := strings.Count(strings.Join(grid, "\n"), " "); n != 50-len(zombies)-6 {
 		t.Errorf("space glyphs = %d, want %d", n, 50-len(zombies)-6)
 	}
 }
@@ -462,5 +507,99 @@ func TestNoColorModeHonorsNoColorEnv(t *testing.T) {
 	}
 	if n := strings.Count(out.String(), "#"); n != 6 {
 		t.Errorf("'#' glyphs = %d, want 6", n)
+	}
+}
+
+// TestStatusLineBothModes asserts the Story 2 status line ("tick %d |
+// wave %d | alive %d") is present, plain text, with the exact numbers
+// from the snapshot, in BOTH color and no-color modes, and that it is the
+// frame's last visible line (extra output below the grid, not a grid row).
+func TestStatusLineBothModes(t *testing.T) {
+	cases := []struct {
+		name  string
+		color bool
+	}{
+		{"color mode", true},
+		{"no-color mode", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", map[bool]string{true: "", false: "1"}[tc.color])
+			var out bytes.Buffer
+			r := NewANSI(&out)
+			r.Color = tc.color
+			s := statusFor(snapshot(200, 150, 96, 72, 7, 5), 250, 2, 5)
+			if err := r.Render(s); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			_, status := gridAndStatusLines(out.String())
+			want := fmt.Sprintf("tick %d | wave %d | alive %d", 250, 2, 5)
+			if status != want {
+				t.Errorf("status line = %q, want %q", status, want)
+			}
+			if n := strings.Count(out.String(), want); n != 1 {
+				t.Errorf("status line appears %d times in frame, want 1", n)
+			}
+			// The status line must survive as the last visible line,
+			// i.e. extra output after the grid, not part of it.
+			if !strings.HasSuffix(out.String(), want+"\x1b[0m\x1b[?25h") {
+				t.Error("frame must end with status line, reset + cursor show")
+			}
+		})
+	}
+}
+
+// TestStatusLineSurvivesClipWindows: the status line is independent of
+// the clip window — it must carry the exact snapshot numbers at every
+// tested terminal size, in no-color mode.
+func TestStatusLineSurvivesClipWindows(t *testing.T) {
+	sizes := []TerminalSize{
+		{Columns: 80, Rows: 24},
+		{Columns: 120, Rows: 30},
+		{Columns: 40, Rows: 60},
+		{Columns: 200, Rows: 150}, // exactly grid size
+		{Columns: 250, Rows: 200}, // larger than grid
+	}
+	for _, size := range sizes {
+		name := fmt.Sprintf("%dx%d", size.Columns, size.Rows)
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", "1")
+			var out bytes.Buffer
+			r := NewANSI(&out)
+			r.Size = size
+			s := statusFor(snapshot(200, 150, 96, 72, 7, 5), 250, 2, 5)
+			if err := r.Render(s); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			_, status := gridAndStatusLines(out.String())
+			want := fmt.Sprintf("tick %d | wave %d | alive %d", 250, 2, 5)
+			if status != want {
+				t.Errorf("status line = %q, want %q", status, want)
+			}
+		})
+	}
+}
+
+// TestStatusLineUnknownKindSafety: unknown-kind safety is unchanged by
+// the status line — the frame renders neutrally, every grid cell is
+// drawn, and the status line still carries the exact numbers.
+func TestStatusLineUnknownKindSafety(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := NewANSI(&out)
+	s := statusFor(snapshot(10, 5, 0, 0, 1, 1), 250, 2, 5)
+	s.Cells[0] = contract.CellState{Kind: contract.Kind(200), IsCity: false}
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if n := strings.Count(out.String(), "z"); n != 0 {
+		t.Errorf("unknown kind rendered as 'z' %d times, want 0", n)
+	}
+	if n := countNonEscapedCells(out.String()); n != 50 {
+		t.Errorf("cell glyphs = %d, want 50", n)
+	}
+	_, status := gridAndStatusLines(out.String())
+	if want := fmt.Sprintf("tick %d | wave %d | alive %d", 250, 2, 5); status != want {
+		t.Errorf("status line = %q, want %q", status, want)
 	}
 }
