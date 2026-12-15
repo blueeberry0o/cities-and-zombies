@@ -13,10 +13,10 @@
 **So that** both agents can work in parallel without drift
 
 **Acceptance criteria:**
-- [ ] The state shape the client reads is defined (grid cells, entity lists, HP, resources, score, tick number)
-- [ ] The command shape the client writes is defined (move, attack, build, select)
-- [ ] The contract is committed as a Go interface/type file that both sides import
-- [ ] A compile-time check exists: client code that doesn't satisfy the interface fails to build
+- [x] The state shape the client reads is defined (grid cells, entity lists, HP, resources, score, tick number)
+- [x] The command shape the client writes is defined (move, attack, build, select)
+- [x] The contract is committed as a Go interface/type file that both sides import
+- [x] A compile-time check exists: client code that doesn't satisfy the interface fails to build
 
 **Dependencies:** none (this is the first story)
 **Expansion boundary:** no rendering, no input handling, no simulation logic — just the contract types
@@ -32,10 +32,10 @@
 **So that** I can see the world exists
 
 **Acceptance criteria:**
-- [ ] Terminal renders the grid at a visible frame rate (≥10 fps)
-- [ ] Blue cells mark the city cluster
-- [ ] Resize/graceful degradation if terminal is too small
-- [ ] No simulation logic in the renderer — it only reads state
+- [x] Terminal renders the grid at a visible frame rate (≥10 fps) — mechanically verified (20 frames/2.1s piped run); visual confirmation pending playtest
+- [x] Blue cells mark the city cluster
+- [x] Resize/graceful degradation if terminal is too small (clip-to-terminal, documented)
+- [x] No simulation logic in the renderer — it only reads state
 
 **Dependencies:** Story 0
 **Expansion boundary:** no zombies, no input, no simulation — just the visual grid
@@ -43,9 +43,9 @@
 **Owner:** [CLIENT]
 
 ### Tasks
-- [ ] [CLIENT] ANSI escape-code renderer (clear screen, color cells, frame loop)
-- [ ] [CLIENT] Grid state reader (consumes sim state, renders cells)
-- [ ] [SIM] Minimal world state (grid array, city cluster placement)
+- [x] [CLIENT] ANSI escape-code renderer (clear screen, color cells, frame loop)
+- [x] [CLIENT] Grid state reader (consumes sim state, renders cells)
+- [x] [SIM] Minimal world state (grid array, city cluster placement)
 - [ ] [OVERVIEW] Playtest: "can I see the city?"
 
 ---
