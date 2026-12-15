@@ -22,6 +22,7 @@
 package game
 
 import (
+	"math"
 	"math/rand"
 
 	"citiesandzombies/contract"
@@ -85,6 +86,19 @@ type World struct {
 	// at the next Step.
 	dirty bool
 	tick  int64
+	// cityHP is the Story 4 single city HP pool (see combat.go). It starts
+	// at CityMaxHP0, is drained by besieging zombies, clamped at 0, and
+	// latches gameOver once it hits 0.
+	cityHP int64
+	// gameOver freezes the simulation once latched: no waves, no movement,
+	// Step returns the frozen state.
+	gameOver bool
+	// kills counts zombie deaths. Always 0 in Story 4 (zombies never die);
+	// Story 5+ increments it via World.killZombie (combat.go hook).
+	kills int64
+	// zombieIDs[i] is the entity ID of the zombie at pos[i] (parallel
+	// slices). Only killZombie (Story 5+) reads it in Story 4.
+	zombieIDs []int64
 }
 
 // NewGame constructs the initial world deterministically from seed.
@@ -100,15 +114,17 @@ func NewGame(seed int64) *World {
 			make([]contract.EntityView, 0, cityW*cityH),
 			make([]contract.EntityView, 0, cityW*cityH),
 		},
-		pos:    make([]contract.Vec2, 0, 1024),
-		occ:    make([]int32, Width*Height),
-		entLog: make([]contract.EntityView, 0, cityW*cityH),
-		rng:    rand.New(rand.NewSource(seed)),
-		flow:   newFlowField(),
+		pos:       make([]contract.Vec2, 0, 1024),
+		zombieIDs: make([]int64, 0, 1024),
+		occ:       make([]int32, Width*Height),
+		entLog:    make([]contract.EntityView, 0, cityW*cityH),
+		rng:       rand.New(rand.NewSource(seed)),
+		flow:      newFlowField(),
 	}
 	w.cells = w.cellBufs[0]
 	w.entities = w.entBufs[0]
 	w.waves.nextWaveTick = WaveInterval // Wave 1 lands at tick 100.
+	w.cityHP = CityMaxHP0               // Story 4: the city pool starts full.
 	w.dirty = true                      // first Step rebuilds the flow field from the city.
 	w.placeCityCluster()
 	w.buildEntities()
@@ -154,7 +170,11 @@ func (w *World) buildEntities() {
 func (w *World) addZombie(x, y int) {
 	w.pos = append(w.pos, contract.Vec2{X: int32(x), Y: int32(y)})
 	w.occ[y*Width+x]++
+	// aliveZombies counts live zombies: every spawn adds one (waves and
+	// test hooks alike); killZombie removes one.
+	w.waves.aliveZombies++
 	w.nextID++
+	w.zombieIDs = append(w.zombieIDs, w.nextID)
 	w.entLog = append(w.entLog, contract.EntityView{
 		ID:    w.nextID,
 		Kind:  contract.KindZombie,
@@ -299,10 +319,17 @@ func (w *World) moveZombies() {
 }
 
 // Step advances the simulation exactly one tick and returns the resulting
-// snapshot. Order within a tick: commands (walls) -> flow-field rebuild when
-// dirty -> wave spawns -> zombie movement -> snapshot publish. Commands other
-// than CmdBuild are ignored in Story 3 (units/towers arrive in Stories 5-6).
+// snapshot. Order within a tick: freeze check -> commands (walls) ->
+// flow-field rebuild when dirty -> wave spawns -> zombie movement -> city
+// siege damage -> snapshot publish. Commands other than CmdBuild are
+// ignored in Story 4 (units/towers arrive in Stories 5-6).
 func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
+	// Story 4 game-over freeze: once the city pool hits 0 the simulation
+	// stops — no waves, no movement, no damage. Step keeps returning the
+	// frozen state (Tick included) for the rest of the session.
+	if w.gameOver {
+		return w.snapshot()
+	}
 	w.tick++
 	p := w.tick % 2
 	// Ping-pong: the working buffer starts as an exact copy of last tick's
@@ -331,16 +358,34 @@ func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 	copy(w.entBufs[p], w.entLog)
 	w.entities = w.entBufs[p]
 	w.moveZombies()
+	w.applyCitySiege()
 	for i := range w.pos {
 		w.entities[cityW*cityH+i].Pos = w.pos[i]
 	}
+	return w.snapshot()
+}
+
+// snapshot assembles the WorldSnapshot for the current tick. Score is the
+// number of waves survived: waves fired so far (Story 8 will define the
+// full formula; Story 4 just tracks waves). Kills is the zombie-death
+// counter — always 0 until Story 5+ makes zombies killable (hook: killZombie).
+func (w *World) snapshot() contract.WorldSnapshot {
 	return contract.WorldSnapshot{
 		Tick:         w.tick,
 		Width:        Width,
 		Height:       Height,
 		Cells:        w.cells,
 		Entities:     w.entities,
+		Score:        w.waves.wave,
 		Wave:         w.waves.wave,
 		AliveZombies: w.waves.aliveZombies,
+		CityHP:       w.cityHP,
+		CityMaxHP:    CityMaxHP0,
+		Kills:        w.kills,
+		GameOver:     w.gameOver,
 	}
 }
+
+// DisableWaves stops the wave clock permanently (test hook: combat-rate
+// tests need a closed world where only injected zombies deal damage).
+func (w *World) DisableWaves() { w.waves.nextWaveTick = math.MaxInt64 }

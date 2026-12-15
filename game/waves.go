@@ -62,7 +62,7 @@ func (s *waveScheduler) fire(tick int64, w *World) bool {
 		x, y := w.edgeCell()
 		w.addZombie(x, y)
 	}
-	s.aliveZombies += int64(n)
+	// aliveZombies is maintained by addZombie (single source of truth).
 	s.nextWaveTick += WaveInterval
 	return true
 }
