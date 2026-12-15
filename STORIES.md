@@ -138,11 +138,11 @@
 **So that** I have an army to position, not a second horde
 
 **Acceptance criteria:**
-- [ ] Units are visible (distinct color, e.g. cyan)
-- [ ] Player commands: move-to (group command, keyboard hotkey)
-- [ ] Auto-defend: units attack zombies within defense radius, never pursue
-- [ ] Zombies hunt units first (aggroRadius), then structures (asymmetric aggression)
-- [ ] Unit count is finite; killed units don't respawn (until economy story)
+- [x] Units are visible (distinct color, e.g. cyan) — SIM layer done (KindUnit cells+entities); CLIENT rendering pending
+- [x] Player commands: move-to (group command, keyboard hotkey) — SIM group command done; hotkey is CLIENT pending
+- [x] Auto-defend: units attack zombies within defense radius, never pursue — DefenseRadius=10, engage in place
+- [x] Zombies hunt units first (aggroRadius), then structures (asymmetric aggression) — AggroRadius=24, instant revert
+- [x] Unit count is finite; killed units don't respawn (until economy story)
 
 **Dependencies:** Story 4
 **Expansion boundary:** no unit types beyond "fighter", no unit pathing around walls (units engage in place)
@@ -150,9 +150,9 @@
 **Owner:** [SIM] (targeting + combat) + [CLIENT] (input + rendering)
 
 ### Tasks
-- [ ] [SIM] Unit entity + movement (move-to command, group)
-- [ ] [SIM] Auto-defend logic (defense radius, engage in place, no pursuit)
-- [ ] [SIM] Zombie targeting: hunt units first (aggroRadius), instant revert
+- [x] [SIM] Unit entity + movement (move-to command, group) — merged dc08925
+- [x] [SIM] Auto-defend logic (defense radius, engage in place, no pursuit) — merged dc08925
+- [x] [SIM] Zombie targeting: hunt units first (aggroRadius), instant revert — merged dc08925
 - [ ] [CLIENT] Keyboard input: select all, move-to cursor, unit rendering
 - [ ] [OVERVIEW] Playtest: "is positioning meaningful?"
 
