@@ -101,7 +101,7 @@
 - [x] [CLIENT] Bench harness: ticks/sec with 1k zombies — landed as go test -bench in game/ (lead, while the SIM sub-agent was interrupted); cmd/bench CLI is Story 9
 - [x] [SIM] Siege semantics: zombies stop ADJACENT to the city (visible ring), never on top of it — playtest feedback 2026-12-15: zombies entering city cells vanished into the city stamp
 - [x] [SIM] Siege spreading: stacked groups spread over multiple fields (occupancy cap maxStack=4, rotation tie-break, lateral shuffle) — user change request 2026-12-15
-- [ ] [OVERVIEW] Playtest: "do zombies converge correctly?"
+- [x] [OVERVIEW] Playtest: "do zombies converge correctly?" — CONFIRMED 2026-12-15 (user: "that is good enough for now, seems to work as expected")
 
 ---
 

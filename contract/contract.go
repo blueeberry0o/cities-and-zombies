@@ -89,7 +89,13 @@ type WorldSnapshot struct {
 	Score        int64
 	Wave         int64
 	AliveZombies int64
-	GameOver     bool
+	// CityHP/CityMaxHP are the Story 4 city pool: HP remaining and its
+	// starting value. Kills counts zombie deaths (always 0 until combat
+	// gives zombies a way to die, Story 5+).
+	CityHP    int64
+	CityMaxHP int64
+	Kills     int64
+	GameOver  bool
 }
 
 // CellState is the static-grid layer under moving entities: terrain and
