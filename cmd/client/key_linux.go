@@ -9,10 +9,11 @@ import (
 )
 
 // rawMode holds the terminal state of stdin while the game runs, so a bare
-// keypress (not just Enter) can restart the game on the game-over screen.
+// keypress (not just Enter) is visible immediately: Story 5 hotkeys ('m',
+// WASD/arrows, Enter, Esc) arrive as raw bytes for client.InputState, and
+// any key still restarts the game on the game-over screen (Story 4).
 // Enabled once at startup when stdin is a TTY; restored by RestoreTerminal
-// on the Ctrl-C exit path. Story 5 owns the full input system; this is the
-// minimal restart seam for Story 4.
+// on the Ctrl-C exit path.
 var rawMode func() // restore-to-original; nil while raw mode is off
 
 // initTerminal installs raw mode on stdin (Linux TTY only). Any keypress
@@ -36,21 +37,6 @@ func RestoreTerminal() {
 	if rawMode != nil {
 		rawMode()
 		rawMode = nil
-	}
-}
-
-// WaitAnyKey reports whether the user pressed a key since the last call.
-// Input is drained continuously by the stdin reader (see key_other.go), so
-// this never blocks: on a Linux TTY raw mode makes even a bare keypress
-// visible immediately; with a non-TTY stdin the fallback is line-buffered
-// (one Enter restarts). Ctrl-C is unaffected — it delivers SIGINT to the
-// process regardless of terminal state.
-func WaitAnyKey() bool {
-	select {
-	case <-restartCh:
-		return true
-	default:
-		return false
 	}
 }
 

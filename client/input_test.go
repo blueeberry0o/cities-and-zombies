@@ -102,6 +102,24 @@ func TestInputFeedChunkedArrow(t *testing.T) {
 	}
 }
 
+// TestResetCursorReCenters proves the restart cursor reset: after move-to
+// mode is entered and the cursor moved, ResetCursor returns to normal mode
+// with the cursor re-centered on the grid.
+func TestResetCursorReCenters(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.Feed([]byte("ma")) // move-to mode, cursor shifted left
+	if !s.InMoveMode() {
+		t.Fatal("expected move-to mode after 'm'")
+	}
+	s.ResetCursor()
+	if s.InMoveMode() {
+		t.Error("ResetCursor must return to normal mode")
+	}
+	if want := (contract.Vec2{X: 5, Y: 2}); s.CursorPos() != want {
+		t.Errorf("cursor after reset = %+v, want %+v", s.CursorPos(), want)
+	}
+}
+
 func equalCmds(a, b []contract.Command) bool {
 	if len(a) != len(b) {
 		return false

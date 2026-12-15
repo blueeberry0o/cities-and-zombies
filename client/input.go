@@ -79,6 +79,23 @@ func NewInputState(w, h int32) *InputState {
 	}
 }
 
+// InMoveMode reports whether move-to mode is active: the frame loop shows
+// the cursor overlay and the move-to hint while it is true.
+func (s *InputState) InMoveMode() bool { return s.Mode == modeMoveTo }
+
+// CursorPos returns the move-to cursor in grid coordinates (meaningful
+// only while InMoveMode is true).
+func (s *InputState) CursorPos() contract.Vec2 { return s.Cursor }
+
+// ResetCursor re-centers the cursor on the grid (the city/starting-army
+// position) and returns to normal mode: the frame loop calls it after a
+// restart so a fresh run begins with a fresh cursor.
+func (s *InputState) ResetCursor() {
+	s.Mode = modeNormal
+	s.Cursor = contract.Vec2{X: s.boundsX / 2, Y: s.boundsY / 2}
+	s.escPending = false
+}
+
 // SetGameOver mirrors the latest snapshot's GameOver flag into the state
 // machine: on the game-over screen, any printable byte or Enter in NORMAL
 // mode reports RestartRequested (the Story 4 restart rule, preserved).
