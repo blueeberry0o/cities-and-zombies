@@ -71,7 +71,7 @@
 - [x] [SIM] Wave scheduler (tick counter, spawn formula, edge placement)
 - [x] [SIM] Table-driven test for wave curve
 - [x] [CLIENT] Render green cells for zombies
-- [ ] [CLIENT] Status line (tick | wave | alive) so wave pressure is felt on small terminals — overviewer addition 2026-12-15: clip window shows grid center, zombie spawns live on borders, invisible at 80x24
+- [x] [CLIENT] Status line (tick | wave | alive) so wave pressure is felt on small terminals — overviewer addition 2026-12-15: clip window shows grid center, zombie spawns live on borders, invisible at 80x24; merged 9497bfb, e2e-verified alive 0→2 at tick 100
 - [ ] [OVERVIEW] Playtest: "do I feel pressure?"
 
 ---
