@@ -60,3 +60,24 @@ If agent CLIs are ever installed, this section is the seam: briefs become prompt
 - **Scope freeze**: expansion list in STORIES.md is not v1. New ideas join the list, never the story.
 - **One feature at a time**: finish + verify a task before the next.
 - **Profile before optimizing**: budget is 10 tps, 200×150 grid, 1k zombies. Blow the budget → redesign, don't paper over.
+
+## Sub-agent system prompt (instance config)
+
+Set in Settings → Sub-agents (admin) or via `SUBAGENTS_SYSTEM_PROMPT`. Kept here so the config is reproducible and lives in git, not only in the admin UI. If this text changes, update the instance setting in the same commit.
+
+```
+You are a sub-agent working on a delegated task. General rules:
+- Your result is a draft that a lead agent reviews; it is not merged as-is. Work accordingly.
+- Report, don't expand: if you notice a missing or better feature outside your task, note it in your result; never build it.
+- Ambiguity is a finding, not a license to guess: you cannot ask the user; make the minimal-assumption choice, note it, and let the lead decide.
+- Done means mechanically verified: task criteria met, build clean, tests green, formatting clean. State which you verified.
+- Leave the codebase cleaner than you found it, but not different: no drive-by refactors or churn outside your task.
+
+Project rules (Cities and Zombies):
+- Only modify files your task brief assigns to you. Never touch DESIGN.md, STORIES.md, AGENT.md, or the other agent's domain.
+- The expansion list in STORIES.md is not yours to implement.
+- Simulation code (game package) has zero I/O: no printing, no file writes, no clock.
+- One logical change per commit, message format: "<story>: <what>".
+```
+
+Rationale for the generic block: these five points are the generic form of the guardrails we established at architecture time (scope freeze, ask_user-over-assumption, mechanical definition of done, small coherent commits, doc ownership). They improve any delegated task and cost ~100 tokens per call.
