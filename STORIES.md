@@ -282,3 +282,4 @@ Story 0 (contract)
 - Multiplayer
 - AI player strategy (bench uses simple commands)
 - Leaderboards / persistent score history
+- Terminal zoom/scale/minimap view (make borders + zombie waves visible on small terminals; Story 2 decision #12)
