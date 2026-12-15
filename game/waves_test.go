@@ -1,0 +1,251 @@
+package game
+
+import (
+	"testing"
+
+	"citiesandzombies/contract"
+)
+
+// onBorder reports whether (x, y) is one of the four grid edges.
+func onBorder(x, y int) bool {
+	return x == 0 || x == Width-1 || y == 0 || y == Height-1
+}
+
+// zombieCellCount scans the cell layer for KindZombie cells.
+func zombieCellCount(cells []contract.CellState) int {
+	n := 0
+	for _, c := range cells {
+		if c.Kind == contract.KindZombie {
+			n++
+		}
+	}
+	return n
+}
+
+// zombieEntityCount scans the entity projection for KindZombie views.
+func zombieEntityCount(ents []contract.EntityView) int {
+	n := 0
+	for _, e := range ents {
+		if e.Kind == contract.KindZombie {
+			n++
+		}
+	}
+	return n
+}
+
+// TestWaveCurve is the Story 2 table-driven proof of the wave curve:
+// Wave N spawns exactly 1 + floor(N * 1.2) zombies. Zombies accumulate
+// (Story 2 has no combat), so after N waves the alive count is the sum of
+// WaveCount(1..N). It exercises N = 1, 10, 50, 100 (and neighbors) by
+// running the simulation to each wave tick and counting zombie entities,
+// zombie cells, and the AliveZombies HUD field.
+func TestWaveCurve(t *testing.T) {
+	tests := []struct {
+		name string
+		n    int64 // wave number
+	}{
+		{"N=1", 1},
+		{"N=2", 2},
+		{"N=10", 10},
+		{"N=50", 50},
+		{"N=99", 99},
+		{"N=100", 100},
+		{"N=299", 299},
+		{"N=300", 300},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// Independent restatement of the curve: 1 + floor(1.2*n), with an
+			// epsilon so float representation error cannot mask drift.
+			cum := int64(0)
+			for n := int64(1); n <= tc.n; n++ {
+				cum += int64(1 + int(float64(n)*1.2+1e-9))
+			}
+			w := NewGame(42)
+			var snap contract.WorldSnapshot
+			// Wave N lands exactly at tick WaveInterval*N.
+			for i := int64(1); i <= tc.n*WaveInterval; i++ {
+				snap = w.Step(nil)
+			}
+			if got := zombieEntityCount(snap.Entities); got != int(cum) {
+				t.Errorf("after wave %d: zombie entities = %d, want %d", tc.n, got, cum)
+			}
+			if snap.AliveZombies != cum {
+				t.Errorf("after wave %d: AliveZombies = %d, want %d", tc.n, snap.AliveZombies, cum)
+			}
+			if snap.Wave != tc.n {
+				t.Errorf("after wave %d: snapshot.Wave = %d", tc.n, snap.Wave)
+			}
+			// Cell layer holds one KindZombie cell per distinct zombie position.
+			seen := make(map[contract.Vec2]bool)
+			for _, e := range snap.Entities {
+				if e.Kind == contract.KindZombie {
+					seen[e.Pos] = true
+				}
+			}
+			if got := zombieCellCount(snap.Cells); got != len(seen) {
+				t.Errorf("after wave %d: zombie cells = %d, want %d distinct positions", tc.n, got, len(seen))
+			}
+			if len(seen) > int(cum) {
+				t.Errorf("after wave %d: distinct zombie positions %d > cumulative %d", tc.n, len(seen), cum)
+			}
+			for y := 0; y < Height; y++ {
+				for x := 0; x < Width; x++ {
+					if snap.Cells[y*Width+x].Kind == contract.KindZombie && !onBorder(x, y) {
+						t.Errorf("after wave %d: zombie at interior cell (%d,%d)", tc.n, x, y)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestWaveCountFormula pins the formula itself for a dense range so the
+// curve cannot drift silently. The expectation is restated independently
+// with an epsilon-guarded float so a truncation drift cannot pass.
+func TestWaveCountFormula(t *testing.T) {
+	for n := int64(1); n <= 500; n++ {
+		if got, want := WaveCount(n), 1+int(float64(n)*1.2+1e-9); got != want {
+			t.Fatalf("WaveCount(%d) = %d, want %d", n, got, want)
+		}
+	}
+}
+
+// TestWaveTimingAndPlacement runs 350 ticks (waves 1, 2, 3) and asserts:
+//   - no zombie exists before tick 100,
+//   - wave N appears exactly at tick 100*N with count 1+floor(N*1.2),
+//   - every spawned zombie sits on a grid border cell,
+//   - the snapshot Wave/AliveZombies fields track the waves.
+func TestWaveTimingAndPlacement(t *testing.T) {
+	w := NewGame(7)
+	const totalTicks = int64(350)
+	var prevZombies, prevWave int64
+	for i := int64(1); i <= totalTicks; i++ {
+		snap := w.Step(nil)
+		z := zombieCellCount(snap.Cells)
+		e := zombieEntityCount(snap.Entities)
+		if z > e {
+			t.Fatalf("tick %d: zombie cells (%d) > zombie entities (%d)", i, z, e)
+		}
+		if i%WaveInterval == 0 {
+			// Wave boundary: entity count must jump by exactly WaveCount(i/100).
+			expected := prevZombies + int64(WaveCount(i/WaveInterval))
+			if int64(e) != expected {
+				t.Fatalf("tick %d: zombie entities = %d, want %d", i, e, expected)
+			}
+			if snap.Wave != i/WaveInterval {
+				t.Fatalf("tick %d: snapshot.Wave = %d, want %d", i, snap.Wave, i/WaveInterval)
+			}
+			if snap.AliveZombies != int64(e) {
+				t.Fatalf("tick %d: AliveZombies = %d, want %d", i, snap.AliveZombies, e)
+			}
+			prevZombies = int64(e)
+			prevWave = snap.Wave
+		} else if int64(e) != prevZombies {
+			t.Fatalf("tick %d: zombie count changed off-wave: %d vs %d", i, z, prevZombies)
+		}
+		// Every zombie cell must be on a grid border.
+		for y := 0; y < Height; y++ {
+			for x := 0; x < Width; x++ {
+				if snap.Cells[y*Width+x].Kind == contract.KindZombie && !onBorder(x, y) {
+					t.Fatalf("tick %d: zombie at interior cell (%d,%d)", i, x, y)
+				}
+			}
+		}
+	}
+	if prevWave != totalTicks/WaveInterval {
+		t.Fatalf("final Wave = %d, want %d", prevWave, totalTicks/WaveInterval)
+	}
+}
+
+// TestDeterminism same seed -> identical spawn sequences: two worlds with
+// the same seed must produce byte-identical cell and entity layers at every
+// tick across several waves; different seeds must diverge.
+func TestDeterminism(t *testing.T) {
+	const totalTicks = int64(350)
+	sameA, sameB := NewGame(2024), NewGame(2024)
+	diffA, diffB := NewGame(2024), NewGame(2025)
+	diverged := false
+	for i := int64(1); i <= totalTicks; i++ {
+		a, b := sameA.Step(nil), sameB.Step(nil)
+		for j := range a.Cells {
+			if a.Cells[j] != b.Cells[j] {
+				t.Fatalf("same seed diverged at tick %d, cell %d", i, j)
+			}
+		}
+		for j := range a.Entities {
+			if a.Entities[j] != b.Entities[j] {
+				t.Fatalf("same seed diverged at tick %d, entity %d", i, j)
+			}
+		}
+	}
+	for i := int64(1); i <= totalTicks; i++ {
+		a, b := diffA.Step(nil), diffB.Step(nil)
+		diffFound := false
+		for j := range a.Cells {
+			if a.Cells[j] != b.Cells[j] {
+				diffFound = true
+				break
+			}
+		}
+		if diffFound {
+			diverged = true
+			break
+		}
+	}
+	if !diverged {
+		t.Fatal("different seeds produced identical worlds; rng is not wired up")
+	}
+}
+
+// TestSnapshotNotMutatedAfterPublish proves the copy-on-publish choice:
+// a snapshot published before a wave must not change when later waves
+// mutate the working grid buffer.
+func TestSnapshotNotMutatedAfterPublish(t *testing.T) {
+	w := NewGame(3)
+	var early contract.WorldSnapshot
+	earlyCopy := make([]contract.CellState, Width*Height)
+	var earlyEnts []contract.EntityView
+	for i := int64(1); i <= 50; i++ {
+		early = w.Step(nil)
+		if i == 50 {
+			copy(earlyCopy, early.Cells)
+			earlyEnts = append([]contract.EntityView(nil), early.Entities...)
+		}
+	}
+	// Step past waves 1 and 2.
+	for i := int64(51); i <= 250; i++ {
+		w.Step(nil)
+	}
+	for j := range earlyCopy {
+		if early.Cells[j] != earlyCopy[j] {
+			t.Fatalf("published snapshot mutated after publish at cell %d", j)
+		}
+	}
+	if len(early.Entities) != len(earlyEnts) {
+		t.Fatalf("published snapshot Entities grew: %d vs %d", len(early.Entities), len(earlyEnts))
+	}
+	for j := range earlyEnts {
+		if early.Entities[j] != earlyEnts[j] {
+			t.Fatalf("published snapshot Entities mutated at %d", j)
+		}
+	}
+}
+
+// TestNonWaveTicksAllocationFree guards the Story 3 promise that steady
+// (non-wave) ticks do not allocate. Between waves the working buffers are
+// merely aliased into the snapshot; only the wave tick copies the grid.
+func TestNonWaveTicksAllocationFree(t *testing.T) {
+	w := NewGame(5)
+	for i := int64(1); i <= 101; i++ {
+		w.Step(nil) // burn past wave 1 (tick 100)
+	}
+	// Measure only ticks 102..199: a window between wave ticks (wave 2 is
+	// tick 200), so the copy-on-publish wave allocation stays out of scope.
+	allocs := testing.AllocsPerRun(98, func() {
+		_ = w.Step(nil)
+	})
+	if allocs != 0 {
+		t.Fatalf("steady ticks allocate: %v allocs/op, want 0", allocs)
+	}
+}
