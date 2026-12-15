@@ -32,7 +32,7 @@
 **So that** I can see the world exists
 
 **Acceptance criteria:**
-- [x] Terminal renders the grid at a visible frame rate (≥10 fps) — mechanically verified (20 frames/2.1s piped run); visual confirmation pending playtest
+- [x] Terminal renders the grid at a visible frame rate (≥10 fps) — mechanically verified (20 frames/2.1s piped run) and playtest-confirmed by user
 - [x] Blue cells mark the city cluster
 - [x] Resize/graceful degradation if terminal is too small (clip-to-terminal, documented)
 - [x] No simulation logic in the renderer — it only reads state
@@ -46,7 +46,7 @@
 - [x] [CLIENT] ANSI escape-code renderer (clear screen, color cells, frame loop)
 - [x] [CLIENT] Grid state reader (consumes sim state, renders cells)
 - [x] [SIM] Minimal world state (grid array, city cluster placement)
-- [ ] [OVERVIEW] Playtest: "can I see the city?"
+- [x] [OVERVIEW] Playtest: "can I see the city?" — CONFIRMED 2026-12-15 (user: "I can see the city!")
 
 ---
 
