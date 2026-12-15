@@ -32,6 +32,15 @@ type TerminalSize struct {
 // (CSI 2J), cursor home (CSI H), foreground color (CSI 38;5;N m). All are
 // plain escape sequences — stdlib only, no terminal library.
 //
+// Color modes: when Color is true, cells are distinguished by 256-color
+// SGR foreground codes (unchanged palette). When Color is false (see
+// DetectColorEnabled: NO_COLOR, TERM unset/"dumb", or non-TTY stdout),
+// the city is drawn by SHAPE instead of color: city cells are '#',
+// empty ground is a space. Walls and unknown kinds render as a space in
+// no-color mode (neutral, consistent with the color mode's neutral
+// fallback for unknown kinds). Frame structure (hide cursor, clear,
+// draw, reset) is identical in both modes.
+//
 // Graceful degradation: if Size is smaller than the snapshot grid, the
 // grid is CLIPPED to the top-left Size region (no scaling). Scaling a
 // 1-cell-per-pixel grid onto character cells would break the "1 cell =
@@ -39,6 +48,10 @@ type TerminalSize struct {
 // If Size is zero ("unknown", e.g. piped output), the full grid is drawn.
 type ANSI struct {
 	w io.Writer
+	// Color enables 256-color SGR output. NewANSI auto-detects it from
+	// the environment and writer (see DetectColorEnabled); callers may
+	// override the field after construction.
+	Color bool
 	// Size is the drawable terminal area in cells; zero means "unknown".
 	Size TerminalSize
 	// buf is the per-frame scratch buffer; frames are composed in it and
@@ -46,10 +59,12 @@ type ANSI struct {
 	buf bytes.Buffer
 }
 
-// NewANSI returns a renderer writing to w. Set Size after construction
-// to clip rendering to a smaller terminal.
+// NewANSI returns a renderer writing to w, with Color auto-detected from
+// the environment and writer (NO_COLOR / TERM / TTY check — see
+// DetectColorEnabled). Set Size after construction to clip rendering to a
+// smaller terminal; set Color explicitly to override detection.
 func NewANSI(w io.Writer) *ANSI {
-	return &ANSI{w: w}
+	return &ANSI{w: w, Color: DetectColorEnabled(w)}
 }
 
 // Foreground color per cell kind. The zero Kind value is empty ground,
@@ -72,6 +87,16 @@ func cellColor(c contract.CellState) string {
 	default:
 		return colEmpty
 	}
+}
+
+// cellGlyph returns the monochrome shape for a grid cell: '#' for city
+// cells, a space for empty ground, walls, and unknown kinds. In no-color
+// mode the city is visible by SHAPE, not color.
+func cellGlyph(c contract.CellState) byte {
+	if c.IsCity || c.Kind == contract.KindCity {
+		return '#'
+	}
+	return ' '
 }
 
 // Render writes one full frame: hide cursor, home + clear, draw every
@@ -100,12 +125,20 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 		rowStart := y * snapshot.Width
 		cur := ""
 		for x := int32(0); x < w; x++ {
-			c := cellColor(snapshot.Cells[rowStart+x])
-			if c != cur {
-				b.WriteString(c)
-				cur = c
+			cell := snapshot.Cells[rowStart+x]
+			if a.Color {
+				// Color mode: one space per cell, SGR code only at
+				// color-change boundaries (run-length, unchanged).
+				sgr := cellColor(cell)
+				if sgr != cur {
+					b.WriteString(sgr)
+					cur = sgr
+				}
+				b.WriteByte(' ')
+			} else {
+				// No-color mode: shape carries the information.
+				b.WriteByte(cellGlyph(cell))
 			}
-			b.WriteByte(' ')
 		}
 		if y < h-1 {
 			b.WriteByte('\n')
