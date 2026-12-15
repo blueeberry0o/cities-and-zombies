@@ -50,6 +50,7 @@ If agent CLIs are ever installed, this section is the seam: briefs become prompt
 ## Environment facts (verified)
 
 - Go toolchain on server: **1.27.5** at `/home/user/sdk/go/bin/go`. Project declares `go 1.26` in go.mod (user's local version; backward compatible).
+- Container CPU capped at 2 cores (~50% of host CPU available), per user 2026-12-15: benchmark numbers measured here are conservative floors; local runs on the user's machine may be faster.
 - No agent CLIs installed (checked 2026-12-15).
 - Terminal environment: SSH-based; FPS/render capability must be verified in Story 1 before building the renderer on assumptions.
 - Project root: `/home/user/cities-and-zombies`.
