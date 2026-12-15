@@ -17,7 +17,10 @@ package contract
 type Kind uint8
 
 const (
-	KindZombie Kind = iota
+	// KindEmpty must remain the zero value: CellState literals and zero-value
+	// grids rely on Kind(0) meaning "empty ground" (contract doc + renderer).
+	KindEmpty Kind = iota
+	KindZombie
 	KindCity
 	KindUnit
 	KindWall
