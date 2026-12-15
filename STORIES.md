@@ -83,11 +83,11 @@
 **So that** the threat is real and directional
 
 **Acceptance criteria:**
-- [ ] BFS flow-field computed from city cluster(s)
-- [ ] Zombies follow the gradient, 8-directional movement, 1 step per tick
-- [ ] Walls are high-cost cells; zombies path around if possible, chew through if not
-- [ ] Table-driven test: given a wall configuration, zombies reach the city in expected ticks
-- [ ] 1,000 zombies move without frame drops (bench harness proves ticks/sec)
+- [x] BFS flow-field computed from city cluster(s) — multi-source Dijkstra, 8-dir, wall cost 100
+- [x] Zombies follow the gradient, 8-directional movement, 1 step per tick — simultaneous update via scratch buffer
+- [x] Walls are high-cost cells; zombies path around if possible, chew through if not — chew rule: 1 HP per adjacent zombie per tick, WallHP=10
+- [x] Table-driven test: given a wall configuration, zombies reach the city in expected ticks
+- [x] 1,000 zombies move without frame drops (bench harness proves ticks/sec) — BenchmarkMovement1k: ~52 µs/tick on the N5095 box (~19k tps); cmd/bench CLI arrives with Story 9
 
 **Dependencies:** Story 2
 **Expansion boundary:** no combat resolution yet — zombies reach the city but don't damage it
@@ -95,10 +95,10 @@
 **Owner:** [SIM]
 
 ### Tasks
-- [ ] [SIM] BFS flow-field from city cells (multi-source, wall cost)
-- [ ] [SIM] Zombie movement (follow gradient, staggered, 8-dir)
-- [ ] [SIM] Table-driven test: pathing correctness + wall chewing
-- [ ] [CLIENT] Bench harness: ticks/sec with 1k zombies
+- [x] [SIM] BFS flow-field from city cells (multi-source, wall cost)
+- [x] [SIM] Zombie movement (follow gradient, staggered, 8-dir) — all zombies step 1/tick (acceptance criteria over staggered-lockstep)
+- [x] [SIM] Table-driven test: pathing correctness + wall chewing
+- [x] [CLIENT] Bench harness: ticks/sec with 1k zombies — landed as go test -bench in game/ (lead, while the SIM sub-agent was interrupted); cmd/bench CLI is Story 9
 - [ ] [OVERVIEW] Playtest: "do zombies converge correctly?"
 
 ---
