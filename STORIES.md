@@ -1,0 +1,283 @@
+# Cities and Zombies — User Stories
+
+*Format: each story is a playtest checkpoint. Tasks are the technical decomposition an agent implements and commits. Expansion boundaries name what is explicitly NOT in the story.*
+
+**Ownership key:** `[SIM]` = Agent A (simulation) · `[CLIENT]` = Agent B (terminal + input + harness) · `[OVERVIEW]` = human (design, playtest, scope)
+
+---
+
+## Story 0: Define the sim↔client contract
+
+**As a** developer
+**I want** a single shared contract between simulation and client
+**So that** both agents can work in parallel without drift
+
+**Acceptance criteria:**
+- [ ] The state shape the client reads is defined (grid cells, entity lists, HP, resources, score, tick number)
+- [ ] The command shape the client writes is defined (move, attack, build, select)
+- [ ] The contract is committed as a Go interface/type file that both sides import
+- [ ] A compile-time check exists: client code that doesn't satisfy the interface fails to build
+
+**Dependencies:** none (this is the first story)
+**Expansion boundary:** no rendering, no input handling, no simulation logic — just the contract types
+
+**Owner:** [OVERVIEW] defines, both agents review
+
+---
+
+## Story 1: Grid + terminal renderer
+
+**As a** player
+**I want** to see a 200×150 grid in my terminal with a blue city in the center
+**So that** I can see the world exists
+
+**Acceptance criteria:**
+- [ ] Terminal renders the grid at a visible frame rate (≥10 fps)
+- [ ] Blue cells mark the city cluster
+- [ ] Resize/graceful degradation if terminal is too small
+- [ ] No simulation logic in the renderer — it only reads state
+
+**Dependencies:** Story 0
+**Expansion boundary:** no zombies, no input, no simulation — just the visual grid
+
+**Owner:** [CLIENT]
+
+### Tasks
+- [ ] [CLIENT] ANSI escape-code renderer (clear screen, color cells, frame loop)
+- [ ] [CLIENT] Grid state reader (consumes sim state, renders cells)
+- [ ] [SIM] Minimal world state (grid array, city cluster placement)
+- [ ] [OVERVIEW] Playtest: "can I see the city?"
+
+---
+
+## Story 2: Wave scheduler
+
+**As a** player
+**I want** zombies to spawn in growing waves every 10 seconds
+**So that** I feel increasing pressure
+
+**Acceptance criteria:**
+- [ ] Wave N spawns `1 + floor(N * 1.2)` zombies at random edge cells
+- [ ] Wave interval is exactly 100 ticks (10 seconds at 10 tps)
+- [ ] Table-driven test proves the wave curve for N = 1, 10, 50, 100
+- [ ] Zombies are visible as green cells on the grid
+
+**Dependencies:** Story 1
+**Expansion boundary:** no movement, no combat, no pathing — zombies just appear
+
+**Owner:** [SIM]
+
+### Tasks
+- [ ] [SIM] Wave scheduler (tick counter, spawn formula, edge placement)
+- [ ] [SIM] Table-driven test for wave curve
+- [ ] [CLIENT] Render green cells for zombies
+- [ ] [OVERVIEW] Playtest: "do I feel pressure?"
+
+---
+
+## Story 3: Flow-field pathing
+
+**As a** player
+**I want** zombies to move toward my city along the shortest path
+**So that** the threat is real and directional
+
+**Acceptance criteria:**
+- [ ] BFS flow-field computed from city cluster(s)
+- [ ] Zombies follow the gradient, 8-directional movement, 1 step per tick
+- [ ] Walls are high-cost cells; zombies path around if possible, chew through if not
+- [ ] Table-driven test: given a wall configuration, zombies reach the city in expected ticks
+- [ ] 1,000 zombies move without frame drops (bench harness proves ticks/sec)
+
+**Dependencies:** Story 2
+**Expansion boundary:** no combat resolution yet — zombies reach the city but don't damage it
+
+**Owner:** [SIM]
+
+### Tasks
+- [ ] [SIM] BFS flow-field from city cells (multi-source, wall cost)
+- [ ] [SIM] Zombie movement (follow gradient, staggered, 8-dir)
+- [ ] [SIM] Table-driven test: pathing correctness + wall chewing
+- [ ] [CLIENT] Bench harness: ticks/sec with 1k zombies
+- [ ] [OVERVIEW] Playtest: "do zombies converge correctly?"
+
+---
+
+## Story 4: Combat + city HP + game over
+
+**As a** player
+**I want** zombies to damage my city when they arrive, and the game to end when it's destroyed
+**So that** there are stakes
+
+**Acceptance criteria:**
+- [ ] Adjacent zombies deal damage per tick to city HP
+- [ ] City HP is visible (color shift or HUD line)
+- [ ] Game over when all city HP = 0; score displayed (waves survived, kills)
+- [ ] Restart on keypress
+
+**Dependencies:** Story 3
+**Expansion boundary:** no player units, no towers, no walls yet — only city damage
+
+**Owner:** [SIM] + [CLIENT] (split: sim owns damage logic, client owns HUD/game-over screen)
+
+### Tasks
+- [ ] [SIM] Combat resolution (adjacent damage, city HP, death check)
+- [ ] [SIM] Score tracking (waves survived, kill count)
+- [ ] [CLIENT] HUD line (HP, score, wave number)
+- [ ] [CLIENT] Game-over screen + restart
+- [ ] [OVERVIEW] Playtest: "do I feel stakes? Do I want to play again?"
+
+---
+
+## Story 5: Player units (movable, auto-defend)
+
+**As a** player
+**I want** movable units that auto-defend in place but never hunt
+**So that** I have an army to position, not a second horde
+
+**Acceptance criteria:**
+- [ ] Units are visible (distinct color, e.g. cyan)
+- [ ] Player commands: move-to (group command, keyboard hotkey)
+- [ ] Auto-defend: units attack zombies within defense radius, never pursue
+- [ ] Zombies hunt units first (aggroRadius), then structures (asymmetric aggression)
+- [ ] Unit count is finite; killed units don't respawn (until economy story)
+
+**Dependencies:** Story 4
+**Expansion boundary:** no unit types beyond "fighter", no unit pathing around walls (units engage in place)
+
+**Owner:** [SIM] (targeting + combat) + [CLIENT] (input + rendering)
+
+### Tasks
+- [ ] [SIM] Unit entity + movement (move-to command, group)
+- [ ] [SIM] Auto-defend logic (defense radius, engage in place, no pursuit)
+- [ ] [SIM] Zombie targeting: hunt units first (aggroRadius), instant revert
+- [ ] [CLIENT] Keyboard input: select all, move-to cursor, unit rendering
+- [ ] [OVERVIEW] Playtest: "is positioning meaningful?"
+
+---
+
+## Story 6: Towers + walls
+
+**As a** player
+**I want** to build towers and walls that affect pathing and combat
+**So that** I can shape the battlefield
+
+**Acceptance criteria:**
+- [ ] Walls are buildable (hotkey + cursor placement), block/zombie-chew
+- [ ] Towers are buildable, auto-attack in radius, destroyable by zombies
+- [ ] Flow-field updates when walls change (zombies re-path)
+- [ ] Building costs resources (from Story 7 economy, or temporary free for v1 if economy not ready)
+
+**Dependencies:** Story 5 (units exist to defend builders), Story 3 (pathing handles walls)
+**Expansion boundary:** no tower types beyond "auto-attack", no wall types beyond "chewable"
+
+**Owner:** [SIM] (structure logic + pathing update) + [CLIENT] (placement input)
+
+### Tasks
+- [ ] [SIM] Structure entity (wall, tower), HP, placement validation
+- [ ] [SIM] Flow-field recompute on structure change
+- [ ] [SIM] Tower auto-attack (radius, DPS, target selection)
+- [ ] [CLIENT] Build mode (cursor, hotkey, placement feedback)
+- [ ] [OVERVIEW] Playtest: "does shaping the battlefield feel meaningful?"
+
+---
+
+## Story 7: Economy (kill bounty)
+
+**As a** player
+**I want** killing zombies to grant resources I can spend on builds
+**So that** combat has material reward and decisions have cost
+
+**Acceptance criteria:**
+- [ ] Each zombie kill grants resources (auto-collected, no pickup mechanic)
+- [ ] Builds cost resources; insufficient resources = placement rejected
+- [ ] Resource count visible in HUD
+- [ ] Balance: early waves affordable, late waves require kill efficiency
+
+**Dependencies:** Story 6 (builds exist to spend on)
+**Expansion boundary:** no gathering nodes (that's expansion B), no resource types beyond one
+
+**Owner:** [SIM] (economy logic) + [CLIENT] (HUD)
+
+### Tasks
+- [ ] [SIM] Resource pool, kill bounty, spend validation
+- [ ] [SIM] Balance pass: wave difficulty vs. resource income (playtest-tuned)
+- [ ] [CLIENT] Resource HUD
+- [ ] [OVERVIEW] Playtest: "do I feel the economy pressure?"
+
+---
+
+## Story 8: Score + endless loop polish
+
+**As a** player
+**I want** a score that rewards survival and efficiency, and an endless loop that invites "one more run"
+**So that** I keep playing
+
+**Acceptance criteria:**
+- [ ] Score = f(waves survived, kills, cities alive) — formula documented
+- [ ] Endless: game restarts immediately on keypress, score resets
+- [ ] Run history: last N scores displayed (in-memory, no save)
+- [ ] Difficulty curve is tunable via a single constant (wave growth rate)
+
+**Dependencies:** Story 7
+**Expansion boundary:** no leaderboards, no save, no achievements — score is per-session only
+
+**Owner:** [SIM] (score formula) + [CLIENT] (display)
+
+### Tasks
+- [ ] [SIM] Score formula + constants
+- [ ] [CLIENT] Score display + run history (last 10)
+- [ ] [OVERVIEW] Playtest: "do I want to play again?" ← THE SWEET SPOT TEST
+
+---
+
+## Story 9: Headless/bench harness
+
+**As a** AI/developer
+**I want** to run N games headlessly with a fixed seed and report ticks/sec
+**So that** I can verify performance and simulate many games quickly
+
+**Acceptance criteria:**
+- [ ] `go run ./cmd/bench -games 100 -seed 42` runs 100 games, reports avg ticks/sec
+- [ ] Deterministic: same seed + same commands = identical final state
+- [ ] No renderer, no input, no real-time clock — pure simulation
+- [ ] Benchmark catches regressions: if ticks/sec drops >10%, CI fails (when CI exists)
+
+**Dependencies:** Stories 2–4 (sim must exist to bench)
+**Expansion boundary:** no AI player strategy yet — bench uses random/simple commands; AI player is expansion material
+
+**Owner:** [CLIENT] (harness) + [SIM] (determinism guarantees)
+
+### Tasks
+- [ ] [SIM] Determinism audit: no map iteration, no time-of-day, ordered entity processing
+- [ ] [CLIENT] Bench command (parallel games, seed control, ticks/sec report)
+- [ ] [OVERVIEW] Verify: 100 games, same seed, identical results
+
+---
+
+## Dependency graph
+
+```
+Story 0 (contract)
+  └─► Story 1 (grid + renderer)
+        └─► Story 2 (waves)
+              └─► Story 3 (pathing)
+                    └─► Story 4 (combat + game over) ← FIRST PLAYTEST MILESTONE
+                          └─► Story 5 (units)
+                                └─► Story 6 (towers + walls)
+                                      └─► Story 7 (economy)
+                                            └─► Story 8 (score + endless) ← SWEET SPOT MILESTONE
+  Story 9 (bench) depends on 2–4, runs in parallel with 5–8
+```
+
+## Expansion list (NOT in v1, queued)
+
+- Gathering nodes (economy B) → forces multi-city expansion
+- Fog of war / vision
+- Zombie variety (beyond the interface seam)
+- GUI window (Option B renderer)
+- Aggro memory (deferred by design)
+- Multiple cities
+- Save/load
+- Multiplayer
+- AI player strategy (bench uses simple commands)
+- Leaderboards / persistent score history

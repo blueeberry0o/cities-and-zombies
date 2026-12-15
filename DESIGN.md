@@ -1,0 +1,218 @@
+# Cities and Zombies — Game Design
+
+*Expandable design: starts as a simple single-player game, grows into multiplayer once the single-player core is playable.*
+
+## Core Concept
+
+- Player builds and protects one or multiple cities.
+- Every 10 seconds a new zombie wave spawns, each wave slightly bigger than the last.
+- Zombies run towards the nearest target and start attacking it.
+- Simple pixel representation: **green pixel = zombie**, **blue pixel = player/city**.
+
+## Why Go
+
+- Goroutines and channels handle thousands of entities cheaply (flat slices of structs, not per-entity goroutines).
+- Single static binary — easy distribution for single-player, no runtime needed.
+- One language, one module for client + server + simulation when multiplayer arrives.
+- Pixel-grid rendering is trivial and fast enough for large maps.
+
+## Architecture (built for expansion from day one)
+
+```
+/game      pure simulation: world state, waves, pathing, combat
+           — no I/O, no networking, deterministic fixed tick
+/server    hosts the simulation (in-process for MVP, socket later)
+/client    renders state: green/blue pixel grid
+```
+
+Because the simulation has zero I/O, "multiplayer later" means running the same
+sim on a server, sending views to clients, and accepting commands. No rewrite.
+
+## Core Mechanics
+
+- **World**: 2D grid, 1 cell = 1 pixel. Cities are clusters of cells with HP.
+- **Waves**: timer-based (10s). Wave size grows, e.g. `N = wave` or `N = wave * 1.1`. Spawn at random edge cells.
+- **Targeting**: zombies run toward nearest target.
+  - v1: scan city cells directly (fine for a handful of cities).
+  - Later: spatial hash or BFS flow-field from cities (handles walls/obstacles for free).
+- **Rendering**: blit the grid directly. Green = zombie, blue = player, red = attack frame.
+- **Multiplayer path**: server-authoritative sim at fixed tick; clients send intents
+  (build, move, attack), server broadcasts visible state. Later: co-op, sharding, leaderboards.
+
+## First Version (MVP) Scope
+
+1. Window/terminal showing the grid, one blue city in the middle.
+2. Wave timer: every 10s, growing count of green dots.
+3. Zombies move toward the city and damage it on arrival.
+4. Basic player action: build/place defenses (walls redirect, towers kill).
+5. Lose condition: city HP reaches 0. Win condition: survive N waves (tunable).
+
+## Missing Info Analysis — what we still don't know
+
+Legend: **[ASK]** = only the designer can decide · **[ASSUME]** = safe default proposed, confirm or override
+
+### A. Gameplay rules (blocks the simulation design)
+
+- **[DECIDED] Player actions**: **RTS approach** — movable player units + buildable towers/structures. Player issues commands (move, attack, build); simulation resolves them.
+- **[DECIDED] Economy**: **A. Kill bounty for v1** — killing zombies grants resources, auto-collected. **B. Gathering nodes as first expansion** (depleting nodes force expansion → makes multiple cities a gameplay decision).
+- **[DECIDED] Win condition**: **Endless + score.** Loss = all cities destroyed. Score drives run history and, later, leaderboards.
+- **[ASSUME] Difficulty curve**: wave size `1 + floor(wave * 1.2)` (mildly superlinear, capped growth). Affects fun at minute 10 — tune by playtesting.
+- **[DECIDED] Zombie variety**: **interface from v1, one implementation for v1.** Define the zombie behavior interface now (e.g. `decideTarget()` / movement contract); ship exactly one concrete type. Later variety = new implementations of the same interface, zero redesign. Same discipline as the Aggro-Memory-Readiness rule: seams exist, behavior stays minimal.
+- **[DECIDED] Fog of war**: **not in v1 — expansion material.** No vision tracking in the simulation; the client renders the full grid.
+- **[ASSUME] Movement**: 8-directional grid movement, 1 step per tick per zombie; staggered so thousands don't move in lockstep.
+- **[DECIDED] Targeting priority**: zombies **hunt player units first**; when no unit is within aggro range, they fall back to structures/cities via the flow-field. Implemented as a per-zombie distance check: nearest unit within `aggroRadius` (tunable, e.g. 20–30 cells) → chase it; otherwise follow the structure flow-field. The "too far away" weight = aggroRadius itself, so it's one tunable number rather than a weight formula.
+- **[DECIDED] Combat resolution**: zombies attack and destroy walls (and towers — same rule: any defensive structure is chewable). Attack = adjacent-cell damage per tick. Flow-field treats walls as high-cost cells, so "zombies attack walls" falls out of pathing almost for free.
+- **[ASSUME] "Nearest target"**: nearest *city cluster* by flow-field distance (Manhattan for v1, upgraded to BFS with obstacle avoidance). Cities share one zombie pool — every zombie globally targets the nearest city, which naturally makes multiple cities a late-game expansion.
+
+### B. Technical facts (mostly decidable now)
+
+- **[DECIDED] Rendering v1**: **Option A — terminal via ANSI escape codes.** Option B (GUI window) is added when necessity arises; rendering sits behind the client interface, so the swap is an implementation, never a redesign. Consequence for v1 input: keyboard/hotkey commands only (mouse comes with Option B).
+- **[ASSUME] Tick rate**: 10 ticks/sec (100 ms). Wave clock = every 100 ticks. Keeps sim decoupled from render framerate.
+- **[ASSUME] Map**: 200x150 cells (fits any terminal window; 30k cells). Spawn: all four edges, random cells.
+- **[DECIDED] Go version/tooling**: **Go 1.26** (user's local version; server toolchain is 1.27.5, backward compatible — `go.mod` declares `go 1.26`). Single module `citiesandzombies`, stdlib only for v1 (no dependencies until rendering needs them).
+- **[ASSUME] Save/load**: not in v1. Session = process lifetime. Design the state as plain structs so gob/JSON serialization is trivial later.
+- **[OPEN] Where does the code live?** Local folder for now; push to GitHub later (credentials for blueeberry0o are on file). Repo name suggestion: `cities-and-zombies`.
+- **[OPEN] Testing/CI**: unit tests for wave scheduling + pathing are cheap and worth it; CI (GitHub Actions) optional for v1.
+
+### C. Product/scope facts (need the owner)
+
+- **[ASK] Target platform for v1**: this Linux box only, or also Windows/macOS players? (Go cross-compiles trivially, but terminal rendering looks different per OS — another argument for GUI sooner rather than later.)
+- **[ASK] Definition of "playable point"**: what signal triggers starting the multiplayer work? Suggest: "I play a 10-minute session and would play a second one."
+- **[ASK] Art direction ceiling**: confirmed pixels-only forever (fits the aesthetic and the renderer), or will sprites/tiles ever be needed? Affects how abstract the client interface must be.
+
+### Decision summary
+
+1. ~~Player actions~~ → **DECIDED: RTS** (movable units + towers)
+2. ~~Economy~~ → **DECIDED: kill bounty (A) for v1, gathering nodes (B) as expansion**
+3. ~~Win condition~~ → **DECIDED: endless + score**
+4. Terminal vs. GUI for v1 → sets first milestone size (and OS support story)
+
+### Decisions log
+
+| # | Decision | Status |
+|---|----------|--------|
+| 1 | Player actions = RTS (movable units + towers + walls) | DECIDED |
+| 2 | Economy = kill bounty v1; gathering nodes (B) as expansion | DECIDED |
+| 3 | Win condition = endless + score; loss = all cities destroyed | DECIDED |
+| 4 | Zombies attack/destroy walls (structures are chewable) | DECIDED |
+| 4b | Zombie targeting: hunt units first, structures when units out of aggro range | DECIDED |
+| 4c | Aggro memory: instant revert in v1, but code shaped so memory can be added later without redesign (see Aggro-Memory-Readiness rule) | DECIDED (deferred by design) |
+| 5 | Rendering v1 | DECIDED: Option A (terminal, ANSI) for v1; GUI window (Option B) added when necessity arises |
+| 6 | Fog of war | DECIDED: not in v1, expansion material |
+| 7 | Zombie variety | DECIDED: interface from v1, one implementation for v1 |
+| 8 | Target platforms | OPEN (Go cross-compiles; terminal v1 runs on Linux/macOS/Windows Terminal — no code impact) |
+| 9 | "Playable point" trigger for multiplayer work | DECIDED: human gusto — unpredictable by design, no formal trigger |
+| 10 | Save/load, repo, tests | DECIDED: no save in v1; GitHub repo later; unit tests for waves/pathing |
+
+## RTS Consequences (design fallout from the RTS decision)
+
+### Command model
+- Player commands are **intents**, not direct manipulation: move-to, attack-move, build-at, gather.
+- This is exactly the right shape for future multiplayer: client sends intents, server-authoritative sim resolves them. The single-player MVP is just "server with a local keyboard."
+- Selection: click/drag box to select units (v1 can be crude: click = select nearest, or select-all hotkey).
+
+### Unit types (proposed minimal set for v1)
+- **Worker/Builder** (optional in v1): builds towers, maybe gathers.
+- **Fighter units**: movable, attack zombies in range. Command: move-to / attack-move.
+- **Towers**: static, auto-attack in radius, cost resources, can be destroyed by zombies.
+- **Walls**: cheap static blockers — meaningful only with flow-field pathing (zombies path around or chew through).
+
+### Pathing pressure
+RTS + walls means pathing must handle obstacles from v1, or walls are decorative.
+→ **BFS flow-field per target type** becomes the v1 pathing model (not optional anymore). One shared flow-field per city cluster; zombies follow the gradient; walls are high-cost cells zombies can attack through.
+
+### Economy models — DECIDED: A for v1, B as first expansion
+- **A. Kill bounty** ✅ v1: each zombie killed grants resources, auto-collected. Simplest, self-balancing, works endless.
+- **B. RTS classic** → first expansion: workers gather from map nodes; nodes deplete → forces expansion → natural multi-city pressure.
+
+### New questions opened by RTS
+- **[DECIDED] Fog of war / vision**: cut from v1, expansion material (see decisions log #6).
+- **[DECIDED — deferred by design] Aggro memory**: v1 behavior = instant revert when a unit leaves aggro range. Memory (2–3s hunt timer) may arrive later — possibly as a major change — but must never force a redesign. See Aggro-Memory-Readiness rule below.
+- **[DECIDED] Threat response**: idle units **auto-defend** — they attack zombies that come within their defense radius, but they **never hunt**: no chase, no leaving their post. Zombie aggro is asymmetric (zombies hunt units, units only react).
+- **[ASSUME] Unit control**: no per-unit micro in v1; group-level commands only (select all / select by type hotkeys).
+- **[ASSUME] Towers need to be buildable anywhere legal, not grid-locked to cities.
+
+### Asymmetric Aggression (unit auto-defend rule)
+
+Zombie→unit aggression is one-directional by design: zombies hunt units (aggroRadius), units only react when zombies come to *them*. Idle units hold position and attack anything within their defense radius; they never pursue. This keeps unit AI trivial (no pathing for units in v1 — they engage in place or snap back to post) and creates the intended pressure: your army is a hammer you must position, not a second zombie horde.
+
+### Aggro-Memory-Readiness rule (architectural promise)
+
+Aggro memory is deferred, but the *shape* of the code must not paint us into a corner. Rules to follow while coding, so a future memory feature is an addition, never a redesign:
+
+1. **Targeting decision is isolated.** Each zombie carries a small target-state struct (target ID, mode, and whatever metadata future rules need). The "who is my target" decision lives in one pure function per entity — not smeared through movement code.
+2. **Decide vs. act are separated.** Movement code consumes "a target exists"; it never computes *why* a target was chosen. Adding memory changes only the decision function.
+3. **No hardcoded assumptions about target persistence.** The zombie struct doesn't assume "target cleared the instant it's out of range"; clearing goes through the same decision function, so a timer field can be added to the state struct without touching callers.
+4. **State stays plain data.** Target state is data, not behavior — so memory (e.g. a timestamp field) is a one-line struct change when the day comes.
+
+This is a discipline rule, not an implementation: v1 stays instant-revert, but the seams for memory exist from line one.
+
+### Unit-hunting performance note
+Naive "nearest unit" scan per zombie per tick is O(zombies × units). Fine up to ~100 units; beyond that, bucket the map into a coarse grid (e.g. 16×16 cell buckets), find the nearest non-empty bucket, scan only its neighbors. Same flow-field machinery, reused for units instead of cities — one system, two uses.**
+
+---
+
+## Implementation Guardrails
+
+*Working agreements for the build phase. Tight, scannable, enforced by review.*
+
+### 1. Scope
+
+- **v1 feature freeze**: the MVP scope in this doc is the contract. New ideas go to the expansion list below, never into v1.
+- **Expansion list** (queued, not v1): gathering nodes (economy B), fog of war, zombie variety (beyond the interface seam), GUI window (Option B), aggro memory, auto-defend radius tuning, multiple cities, save/load, multiplayer.
+- **One feature at a time**: finish and playtest before starting the next. No parallel features.
+
+### 2. Code
+
+- **Simulation purity**: the `game` package has zero I/O, zero networking, zero time-of-day. It takes a tick number and a command queue, returns a new state. Deterministic given the same inputs — this is what makes replays, tests, and future lockstep multiplayer free.
+- **Renderer isolation**: the client interface is the only thing the simulation exposes to the outside world. Terminal now, GUI later — the sim never knows which.
+- **No premature abstraction**: interfaces only where a second implementation is *named* in this doc (zombie behavior, renderer). Everything else is concrete structs and functions until proven otherwise.
+- **Flat data over clever pointers**: entity slices, not maps-of-pointers. Cache locality is the difference between 10k and 100k zombies on screen.
+- **Tests for the heart, not the edges**: wave scheduling and flow-field pathing get table-driven tests from day one. Rendering and input are verified by playing, not testing.
+- **Verify the environment before building on it**: Story 1 starts with an FPS/render-capability check of this terminal environment (over SSH, raw input mode, frame rate). If the terminal can't hit the budget, the renderer design changes — verify first, build second.
+
+### 3. Process
+
+- **Git from the start**: initialize the repository at project start, not after the first commit. Every feature lands as a small, coherent commit.
+- **Small coherent commits**: each commit is one logical change that belongs together. If a change touches two unrelated concerns, it's two commits. History should read like a changelog of decisions.
+- **ask_user over assumption**: if a question arises during implementation that the doc doesn't answer, ask — don't assume. The doc is the source of truth; anything not in it is a question, not a guess.
+- **Decisions log is append-only**: the table in this doc is the source of truth. Changing a decision = new row, never edit a past row.
+- **Playtest cadence**: every committed feature gets at least one play session before the next feature starts. No feature lands untested-by-play.
+- **"One more session" test**: after each session, ask — do I want to play again? If yes, the build is on track. If no, diagnose: missing (under) or tedious (over).
+- **Time-box the search**: if a feature isn't playable within its allotted session, ship what exists and iterate. Perfectionism is over-development in disguise.
+
+### 4. Performance
+
+- **Budget**: 10 ticks/sec, 200×150 grid, target 1,000 zombies on screen at 60fps render / 10tps sim. If a design choice blows this, it's wrong — redesign, don't optimize around it.
+- **No allocations in the hot loop**: zombie movement, flow-field updates, and combat resolution allocate zero per-tick. Pre-allocated slices, reused buffers.
+- **Profile before optimizing**: `pprof` or a simple benchmark, never guesswork. A slow-but-clear implementation beats a fast-but-obscure one until the budget is actually at risk.
+
+### 4b. AI-speed (headless simulation)
+
+The simulation must be fast enough for an AI to play thousands of games in a short time. This is a design constraint, not an optimization afterthought.
+
+- **Headless mode is a first-class target**: the sim runs with no renderer, no input, no real-time clock. A game is just: initial state → N ticks → final state. The renderer and input are plugins, not dependencies.
+- **Deterministic simulation**: given the same seed and the same command sequence, the sim produces identical results. This is what makes replay, verification, and batch testing possible. No map iteration, no goroutine scheduling order in the hot path.
+- **Tick budget, not wall-clock budget**: the sim advances by ticks, not by real time. A "game" is a sequence of ticks. An AI can run 10,000 ticks per second if the sim is allocation-free and cache-friendly.
+- **Batch execution**: multiple game instances run in parallel (one goroutine per game, or a worker pool). Each game is independent — no shared state between games. This is trivially parallelizable.
+- **No side effects in the sim**: the simulation never writes to disk, never opens a socket, never reads the clock. It takes inputs, produces outputs. Everything else (logging, rendering, save/load) is external and optional.
+- **Benchmark harness from day one**: a `bench` command that runs N games with a fixed seed and reports ticks/sec. If the harness exists, speed regressions are caught immediately.
+
+**Options to speed up gameplay without side effects:**
+
+| Option | What it does | Cost | When to use |
+|--------|-------------|------|-------------|
+| Headless mode | Skip renderer + input entirely | ~0 (just don't call them) | Always, for AI training |
+| Deterministic sim | Fixed seed, no map iteration, ordered entity processing | Slight code discipline | Always |
+| Tick batching | Run multiple games in parallel goroutines | Memory (one state per game) | AI training |
+| Allocation-free hot loop | Pre-allocated slices, reused buffers, no GC pressure | Upfront design | Always |
+| Spatial partitioning | Bucket grid for O(1) neighbor queries instead of O(n) scans | Minor complexity | When zombie count > 100 |
+| Flow-field caching | Recompute pathing every K ticks, not every tick | Stale paths for K ticks | When flow-field update is the bottleneck |
+| Reduced tick rate for AI | AI plays at 1 tick per frame instead of 10 ticks/sec | None (AI doesn't feel time) | Always, for AI |
+| Snapshot/restore | Save state at tick N, restore for variant testing | Memory | Strategy comparison |
+
+**The key insight**: the simulation is already designed to be pure and deterministic. The AI-speed constraint doesn't require new architecture — it requires *discipline* in maintaining that purity. Every guardrail in section 2 (Code) serves double duty here: simulation purity, flat data, no premature abstraction, and profile-before-optimizing all make the sim faster for AI.
+
+### 5. Meta-rule
+
+- **The design serves the feeling, not the other way around.** Every guardrail here exists to keep the path from "idea" to "I want to play again" as short as possible. If a rule ever slows that path down, the rule is wrong — change the rule, not the game.
