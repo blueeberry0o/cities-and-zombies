@@ -92,7 +92,3 @@ Project rules (Cities and Zombies):
 ```
 
 Rationale: the generic block encodes the architecture-time guardrails (scope freeze, ask_user-over-assumption, mechanical definition of done, small coherent commits). The task-integrity safety switch exists because truncation is oldest-first: the opening message (the task brief) is the FIRST thing evicted under context pressure, not the last. The switch converts a silent failure mode (sub-agent improvising from a truncated brief) into a loud one (sub-agent asking the lead). Position buys nothing; brevity and this switch buy safety.
-
-## Lead model system prompt (session-specific)
-
-The lead/orchestrator chat uses a session-specific system prompt (not an admin setting) containing project-specific content. The full text is kept in `LEAD_SYSTEM_PROMPT.md` at the project root — that file is the source of truth for this prompt; keep the two in sync. It includes: source-of-truth file list, compaction-recovery clauses (re-read files when the summary indicates compaction), role, environment facts, and standing orders.
