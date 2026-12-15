@@ -7,6 +7,7 @@ package client
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 
 	"citiesandzombies/contract"
@@ -41,7 +42,13 @@ type TerminalSize struct {
 // and unknown kinds render as a space in no-color mode (neutral,
 // consistent with the color mode's neutral fallback for unknown kinds).
 // Frame structure (hide cursor, clear, draw, reset) is identical in both
-// modes.
+// modes. After the grid, every frame carries a plain-text STATUS LINE
+// ("tick %d | wave %d | alive %d") so wave pressure is visible even when
+// zombies spawn off-screen on the grid borders (Story 2). The status line
+// is deliberately UNCOLORED in both modes: the frame's trailing reset makes
+// it plain in color mode and stays free of SGR in no-color mode, and it is
+// extra output below the grid, never part of it (1 cell = 1 char holds for
+// the grid).
 //
 // Graceful degradation: if Size is smaller than the snapshot grid, the
 // grid is CLIPPED to a Size-sized window CENTERED ON THE GRID MIDDLE
@@ -114,8 +121,10 @@ func cellGlyph(c contract.CellState) byte {
 }
 
 // Render writes one full frame: hide cursor, home + clear, draw every
-// visible cell, reset color, show the cursor at the end. Visible cells
-// are the intersection of the snapshot grid and the renderer's Size.
+// visible cell, draw the plain-text status line (tick | wave | alive),
+// reset color, show the cursor. Visible cells are the intersection of the
+// snapshot grid and the renderer's Size; the status line sits BELOW the
+// grid as extra output and is not a grid row.
 func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	b := &a.buf
 	b.Reset()
@@ -162,6 +171,14 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 			b.WriteByte('\n')
 		}
 	}
+
+	// Status line: plain text in BOTH color and no-color modes (see the
+	// ANSI type doc). It trails the grid, so it is extra output below it
+	// and never counts as a cell; the grid's last row has no trailing
+	// newline, so add one here.
+	b.WriteString("\n")
+	fmt.Fprintf(b, "tick %d | wave %d | alive %d",
+		snapshot.Tick, snapshot.Wave, snapshot.AliveZombies)
 
 	// Reset color and show the cursor.
 	b.WriteString("\x1b[0m\x1b[?25h")
