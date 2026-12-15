@@ -90,14 +90,14 @@ func TestWaveCurve(t *testing.T) {
 			if got := zombieCellCount(snap.Cells); got != len(seen) {
 				t.Errorf("after wave %d: zombie cells = %d, want %d distinct positions", tc.n, got, len(seen))
 			}
-			if len(seen) > int(cum) {
-				t.Errorf("after wave %d: distinct zombie positions %d > cumulative %d", tc.n, len(seen), cum)
-			}
-			for y := 0; y < Height; y++ {
-				for x := 0; x < Width; x++ {
-					if snap.Cells[y*Width+x].Kind == contract.KindZombie && !nearBorder(x, y) {
-						t.Errorf("after wave %d: zombie far from border cell (%d,%d)", tc.n, x, y)
-					}
+			// This wave's NEW spawns must be border cells (the same tick's
+			// movement step takes them one cell inside). Older waves' zombies
+			// have converged on the city by now, so scan only the new slice.
+			newFrom := int(cum) - WaveCount(tc.n)
+			for idx := cityW*cityH + newFrom; idx < cityW*cityH+int(cum); idx++ {
+				p := snap.Entities[idx].Pos
+				if !nearBorder(int(p.X), int(p.Y)) {
+					t.Errorf("after wave %d: new spawn far from border cell (%d,%d)", tc.n, p.X, p.Y)
 				}
 			}
 		})
@@ -148,14 +148,15 @@ func TestWaveTimingAndPlacement(t *testing.T) {
 		} else if int64(e) != prevZombies {
 			t.Fatalf("tick %d: zombie count changed off-wave: %d vs %d", i, z, prevZombies)
 		}
-		// On wave ticks, zombie cells must be near a border (spawns are
-		// border cells; the same tick's movement step moves them 1 inside).
+		// On wave ticks, this wave's NEW spawns must be near a border
+		// (spawns are border cells; the same tick's movement step moves them
+		// one inside). Older waves' zombies have converged on the city by
+		// now, so scan only the new entity slice.
 		if i%WaveInterval == 0 {
-			for y := 0; y < Height; y++ {
-				for x := 0; x < Width; x++ {
-					if snap.Cells[y*Width+x].Kind == contract.KindZombie && !nearBorder(x, y) {
-						t.Fatalf("tick %d: zombie far from border cell (%d,%d)", i, x, y)
-					}
+			for idx := cityW*cityH + int(prevZombies); idx < cityW*cityH+int(e); idx++ {
+				p := snap.Entities[idx].Pos
+				if !nearBorder(int(p.X), int(p.Y)) {
+					t.Fatalf("tick %d: new spawn far from border cell (%d,%d)", i, p.X, p.Y)
 				}
 			}
 		}

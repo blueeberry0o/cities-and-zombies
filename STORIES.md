@@ -99,6 +99,7 @@
 - [x] [SIM] Zombie movement (follow gradient, staggered, 8-dir) — all zombies step 1/tick (acceptance criteria over staggered-lockstep)
 - [x] [SIM] Table-driven test: pathing correctness + wall chewing
 - [x] [CLIENT] Bench harness: ticks/sec with 1k zombies — landed as go test -bench in game/ (lead, while the SIM sub-agent was interrupted); cmd/bench CLI is Story 9
+- [x] [SIM] Siege semantics: zombies stop ADJACENT to the city (visible ring), never on top of it — playtest feedback 2026-12-15: zombies entering city cells vanished into the city stamp
 - [ ] [OVERVIEW] Playtest: "do zombies converge correctly?"
 
 ---

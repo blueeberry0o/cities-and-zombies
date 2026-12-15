@@ -41,6 +41,12 @@ func inCity(x, y int) bool {
 	return x >= cityRect.x0 && x <= cityRect.x1 && y >= cityRect.y0 && y <= cityRect.y1
 }
 
+// adjacentToCity reports Chebyshev distance 1: the siege ring where zombies
+// stop (playtest 2026-12-15: city cells are the target, not the footing).
+func adjacentToCity(x, y int) bool {
+	return chebyshevToCity(x, y) == 1
+}
+
 // TestOpenFieldConvergence: a lone zombie spawned at a known cell reaches the
 // city in exactly the Chebyshev step distance (1 step per tick, 8-directional).
 func TestOpenFieldConvergence(t *testing.T) {
@@ -56,20 +62,20 @@ func TestOpenFieldConvergence(t *testing.T) {
 		arrived := int64(-1)
 		for tick := int64(1); tick <= start+10; tick++ {
 			snap = w.Step(nil)
-			if inCity(int(snap.Entities[cityW*cityH].Pos.X), int(snap.Entities[cityW*cityH].Pos.Y)) {
+			if adjacentToCity(int(snap.Entities[cityW*cityH].Pos.X), int(snap.Entities[cityW*cityH].Pos.Y)) {
 				arrived = tick
 				break
 			}
 		}
-		if arrived != start {
-			t.Errorf("seed %d: zombie arrived at tick %d, want %d (Chebyshev distance)", seed, arrived, start)
+		if arrived != start-1 {
+			t.Errorf("seed %d: zombie reached the siege ring at tick %d, want %d (Chebyshev distance - 1)", seed, arrived, start-1)
 		}
-		// Once on the city the zombie stays (distance 0).
+		// Once besieging, the zombie stays adjacent.
 		for i := int64(0); i < 5; i++ {
 			snap = w.Step(nil)
 		}
-		if !inCity(int(snap.Entities[cityW*cityH].Pos.X), int(snap.Entities[cityW*cityH].Pos.Y)) {
-			t.Errorf("seed %d: zombie left the city", seed)
+		if !adjacentToCity(int(snap.Entities[cityW*cityH].Pos.X), int(snap.Entities[cityW*cityH].Pos.Y)) {
+			t.Errorf("seed %d: zombie left the siege ring", seed)
 		}
 	}
 }
@@ -114,7 +120,7 @@ func TestWallChew(t *testing.T) {
 	arrived := int64(-1)
 	for tick := int64(11); tick <= 300; tick++ {
 		snap = w.Step(nil)
-		if inCity(int(snap.Entities[cityW*cityH].Pos.X), int(snap.Entities[cityW*cityH].Pos.Y)) {
+		if adjacentToCity(int(snap.Entities[cityW*cityH].Pos.X), int(snap.Entities[cityW*cityH].Pos.Y)) {
 			arrived = tick
 			break
 		}

@@ -203,6 +203,12 @@ func (w *World) stepOne(cur contract.Vec2) contract.Vec2 {
 		if nx < 0 || nx >= Width || ny < 0 || ny >= Height {
 			continue
 		}
+		// Siege semantics (playtest 2026-12-15): zombies stop ADJACENT to
+		// the city, never on top of it. City cells are the target, not the
+		// footing: entering them made zombies vanish into the city stamp.
+		if w.cells[ny*Width+nx].IsCity {
+			continue
+		}
 		nd := w.flow.distAt(ny*Width + nx)
 		if nd < bestD {
 			bestD = nd
