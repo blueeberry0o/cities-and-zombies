@@ -162,51 +162,54 @@ func TestSiegeSpreading(t *testing.T) {
 	}
 }
 
-// TestMovementBudget1k: with 1,000+ zombies moving, a tick must stay far
-// inside the 10 tps budget, and steady (non-wave) ticks must not allocate.
+// TestMovementBudget1k: with 1,000+ zombies marching, a tick must stay far
+// inside the 10 tps budget, and the marching window must not allocate.
+// Story 4 combat freezes the sim once the city dies, so the measurement
+// window is the pre-freeze march: 1,023 zombies spawned on the border at
+// tick 0 stay non-adjacent to the city for ~90 ticks, and no wave has
+// fired before tick 100.
 func TestMovementBudget1k(t *testing.T) {
 	w := NewGame(5)
-	// Wave growth 2.0: cumulative zombies after N waves = N^2 + 2N; N=31
-	// gives 1,023 >= 1,000 at tick 3,100.
-	for i := int64(1); i <= 3100; i++ {
-		w.Step(nil)
+	const spawn, window = 1023, 80
+	for i := 0; i < spawn; i++ {
+		w.addZombie((i*7)%Width, 0)
 	}
-	if w.waves.aliveZombies < 1000 {
-		t.Fatalf("setup: aliveZombies = %d, want >= 1000", w.waves.aliveZombies)
-	}
-	// Time 500 consecutive ticks (includes wave ticks; still must be fast).
 	start := time.Now()
-	for i := 0; i < 500; i++ {
+	for i := 0; i < window; i++ {
 		w.Step(nil)
 	}
 	elapsed := time.Since(start)
-	nsPerTick := elapsed.Nanoseconds() / 500
-	tps := 500.0 / elapsed.Seconds()
-	t.Logf("1k+ zombies: %d ns/tick (%.0f ticks/sec)", nsPerTick, tps)
+	nsPerTick := elapsed.Nanoseconds() / int64(window)
+	tps := float64(window) / elapsed.Seconds()
+	t.Logf("1k+ marching zombies: %d ns/tick (%.0f ticks/sec)", nsPerTick, tps)
 	if nsPerTick > 500_000 { // 0.5 ms/tick => 2,000 tps, 200x the budget
 		t.Fatalf("movement budget blown: %d ns/tick", nsPerTick)
 	}
-	// Steady ticks allocate nothing: measure in a window between wave ticks.
+	// Allocation guard on a fresh world, same pre-freeze window (no waves,
+	// no freeze, no movement allocations).
 	w2 := NewGame(5)
-	for i := int64(1); i <= 3101; i++ {
-		w2.Step(nil)
+	for i := 0; i < spawn; i++ {
+		w2.addZombie((i*7)%Width, 0)
 	}
-	allocs := testing.AllocsPerRun(98, func() { w2.Step(nil) })
+	allocs := testing.AllocsPerRun(window, func() { w2.Step(nil) })
 	if allocs != 0 {
-		t.Fatalf("steady ticks allocate: %v allocs/op, want 0", allocs)
+		t.Fatalf("marching ticks allocate: %v allocs/op, want 0", allocs)
 	}
 }
 
-// BenchmarkMovement1k reports per-tick cost with 1k+ zombies (Story 3 bench
-// harness; the [CLIENT] cmd/bench harness in Story 9 reuses this measurement).
+// BenchmarkMovement1k reports per-tick cost of the zombie movement hot loop
+// with 1k+ zombies (Story 3 bench harness; Story 9's cmd/bench reuses it).
+// Calls moveZombies directly so the measurement is pure movement: no waves,
+// no combat freeze, no snapshot copying in the loop.
 func BenchmarkMovement1k(b *testing.B) {
 	w := NewGame(5)
-	for i := int64(1); i <= 3100; i++ {
-		w.Step(nil)
+	const spawn = 1023
+	for i := 0; i < spawn; i++ {
+		w.addZombie((i*7)%Width, 0)
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		w.Step(nil)
+		w.moveZombies()
 	}
 }
 
