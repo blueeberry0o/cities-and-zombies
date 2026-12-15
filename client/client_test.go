@@ -26,10 +26,9 @@ func snapshot(w, h int32, cX, cY, cW, cH int32) contract.WorldSnapshot {
 	return s
 }
 
-// countNonEscapedCells returns the number of ' ' (cell) glyphs in a frame,
-// i.e. glyphs that survive as visible cells rather than escape sequences.
-func countNonEscapedCells(frame string) int {
-	// Strip every escape sequence (CSI ... final byte), then count spaces.
+// stripEscapes removes every ANSI escape sequence (CSI ... final byte)
+// from a frame, leaving only the glyph stream the user would see.
+func stripEscapes(frame string) string {
 	var b strings.Builder
 	inEscape := false
 	for _, r := range frame {
@@ -46,7 +45,14 @@ func countNonEscapedCells(frame string) int {
 		}
 		b.WriteRune(r)
 	}
-	return strings.Count(b.String(), " ")
+	return b.String()
+}
+
+// countNonEscapedCells returns the number of ' ' (cell) glyphs in a frame,
+// i.e. glyphs that survive as visible cells rather than escape sequences.
+func countNonEscapedCells(frame string) int {
+	// Strip every escape sequence (CSI ... final byte), then count spaces.
+	return strings.Count(stripEscapes(frame), " ")
 }
 
 // newColorRenderer returns a renderer in forced color mode. Detection is
@@ -102,20 +108,135 @@ func TestANSICityBlockIsBlue(t *testing.T) {
 
 func TestANSIClipsToTerminalSize(t *testing.T) {
 	var out bytes.Buffer
-	r := NewANSI(&out)
+	r := newColorRenderer(&out) // forced color mode, deterministic
 	r.Size = TerminalSize{Columns: 100, Rows: 50}
 	s := snapshot(200, 150, 96, 72, 7, 5)
 	if err := r.Render(s); err != nil {
 		t.Fatalf("Render: %v", err)
 	}
 	frame := out.String()
-	// Clipped window excludes the city block at (96..102, 72..76),
-	// so no blue may appear.
-	if strings.Contains(frame, colCity) {
-		t.Error("clipped frame must not contain off-window city cells")
+	// The clip window is centered on the grid middle, so the city block
+	// at (96..102, 72..76) stays visible even in the small window.
+	if n := strings.Count(frame, colCity); n != 5 {
+		t.Errorf("city color emitted %d times, want 5 (one run per city row)", n)
 	}
 	if n := countNonEscapedCells(frame); n != 100*50 {
 		t.Errorf("cell glyphs = %d, want %d", n, 100*50)
+	}
+}
+
+// TestANSIClipShowsCityOnSmallTerminal asserts the visibility fix: with a
+// small fake terminal the rendered frame must still CONTAIN the city
+// glyph block (in no-color mode, '#' carries the shape). The old
+// top-left clip showed only empty ground; the centered clip must show the
+// city near the middle of the window, as one contiguous block per row.
+func TestANSIClipShowsCityOnSmallTerminal(t *testing.T) {
+	cases := []struct {
+		name             string
+		size             TerminalSize
+		wantCityRows     int32
+		wantCityRowWidth int32
+	}{
+		// Typical terminal: the 7x5 city block must be fully visible.
+		{"80x24 terminal", TerminalSize{Columns: 80, Rows: 24}, 5, 7},
+		// Wider-but-still-shorter terminal: same, block fully visible.
+		{"120x30 terminal", TerminalSize{Columns: 120, Rows: 30}, 5, 7},
+		// Narrow terminal, window full-width: block still fully visible.
+		{"40x60 terminal", TerminalSize{Columns: 40, Rows: 60}, 5, 7},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", "1") // monochrome: city renders as '#'
+			var out bytes.Buffer
+			r := NewANSI(&out)
+			r.Size = tc.size
+			s := snapshot(200, 150, 96, 72, 7, 5)
+			if err := r.Render(s); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			// The visible window must contain exactly the block's '#' glyphs.
+			wantHashes := tc.wantCityRows * tc.wantCityRowWidth
+			if n := strings.Count(out.String(), "#"); n != int(wantHashes) {
+				t.Errorf("'#' glyphs in frame = %d, want %d", n, wantHashes)
+			}
+			// Each city row must be one contiguous block of exactly
+			// wantCityRowWidth '#' glyphs.
+			for _, line := range strings.Split(stripEscapes(out.String()), "\n") {
+				if strings.Count(line, "#") == 0 {
+					continue
+				}
+				first := strings.Index(line, "#")
+				last := strings.LastIndex(line, "#")
+				if got := last - first + 1; got != int(tc.wantCityRowWidth) {
+					t.Errorf("city row is %d wide, want %d (line %q)", got, tc.wantCityRowWidth, line)
+				}
+			}
+		})
+	}
+}
+
+// TestANSIClipCentering asserts the clip window origin rule directly:
+// smaller than the grid -> window centered on the grid middle; fits the
+// grid -> origin (0, 0) (whole grid drawn).
+func TestANSIClipCentering(t *testing.T) {
+	s := snapshot(200, 150, 96, 72, 7, 5)
+	cases := []struct {
+		name                 string
+		cols, rows           int32
+		wantOrigX, wantOrigY int32
+	}{
+		{"80x24 window centered", 80, 24, 60, 63},
+		{"120x30 window centered", 120, 30, 40, 60},
+		{"odd window size floors toward origin", 81, 25, 59, 62},
+		{"window fits grid -> origin 0,0", 200, 150, 0, 0},
+		{"window larger than grid -> origin 0,0", 400, 300, 0, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, h := tc.cols, tc.rows
+			if w > s.Width {
+				w = s.Width
+			}
+			if h > s.Height {
+				h = s.Height
+			}
+			origX, origY := clipOrigin(s, w, h)
+			if origX != tc.wantOrigX || origY != tc.wantOrigY {
+				t.Errorf("clipOrigin = (%d, %d), want (%d, %d)", origX, origY, tc.wantOrigX, tc.wantOrigY)
+			}
+		})
+	}
+}
+
+// TestANSIFullGridWhenTerminalFits asserts a terminal >= grid size still
+// renders the whole grid (unchanged behavior): every cell is drawn and
+// the city block is fully visible.
+func TestANSIFullGridWhenTerminalFits(t *testing.T) {
+	cases := []struct {
+		name string
+		size TerminalSize
+	}{
+		{"terminal exactly grid size", TerminalSize{Columns: 200, Rows: 150}},
+		{"terminal larger than grid", TerminalSize{Columns: 250, Rows: 200}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", "1")
+			var out bytes.Buffer
+			r := NewANSI(&out)
+			r.Size = tc.size
+			s := snapshot(200, 150, 96, 72, 7, 5)
+			if err := r.Render(s); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			frame := stripEscapes(out.String())
+			if n := strings.Count(frame, "#"); n != 7*5 {
+				t.Errorf("'#' glyphs = %d, want %d", n, 7*5)
+			}
+			if n := strings.Count(frame, " "); n != 200*150-7*5 {
+				t.Errorf("space glyphs = %d, want %d", n, 200*150-7*5)
+			}
+		})
 	}
 }
 

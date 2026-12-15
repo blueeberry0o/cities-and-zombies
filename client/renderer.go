@@ -42,10 +42,14 @@ type TerminalSize struct {
 // draw, reset) is identical in both modes.
 //
 // Graceful degradation: if Size is smaller than the snapshot grid, the
-// grid is CLIPPED to the top-left Size region (no scaling). Scaling a
-// 1-cell-per-pixel grid onto character cells would break the "1 cell =
-// 1 pixel" identity; clipping keeps every drawn cell exactly one cell.
-// If Size is zero ("unknown", e.g. piped output), the full grid is drawn.
+// grid is CLIPPED to a Size-sized window CENTERED ON THE GRID MIDDLE
+// (clamped to grid bounds, no scaling). The city cluster lives at the
+// grid center (game/world.go: Width/2, Height/2), so a center-anchored
+// window keeps it visible on typical terminals instead of showing only
+// empty ground. Scaling a 1-cell-per-pixel grid onto character cells
+// would break the "1 cell = 1 pixel" identity; clipping keeps every
+// drawn cell exactly one cell. If Size is zero ("unknown", e.g. piped
+// output) or larger than the grid, the full grid is drawn.
 type ANSI struct {
 	w io.Writer
 	// Color enables 256-color SGR output. NewANSI auto-detects it from
@@ -120,12 +124,16 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	if a.Size.Rows > 0 && a.Size.Rows < h {
 		h = a.Size.Rows
 	}
+	// Window origin: top-left of the grid when the terminal fits the
+	// grid; otherwise centered on the grid middle so the centered city
+	// cluster stays visible on small terminals.
+	origX, origY := clipOrigin(snapshot, w, h)
 
 	for y := int32(0); y < h; y++ {
-		rowStart := y * snapshot.Width
+		rowStart := (y + origY) * snapshot.Width
 		cur := ""
 		for x := int32(0); x < w; x++ {
-			cell := snapshot.Cells[rowStart+x]
+			cell := snapshot.Cells[rowStart+origX+x]
 			if a.Color {
 				// Color mode: one space per cell, SGR code only at
 				// color-change boundaries (run-length, unchanged).
@@ -150,6 +158,26 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 
 	_, err := a.w.Write(b.Bytes())
 	return err
+}
+
+// clipOrigin returns the top-left (gridX, gridY) of the rendered window.
+// The window is w x h cells taken from the snapshot grid. When the window
+// fits the whole grid, the origin is (0, 0). Otherwise the origin is
+// CENTERED on the grid middle — the city cluster sits at the grid center
+// (Width/2, Height/2, see game/world.go), so a centered window keeps it
+// on screen — clamped so the window stays fully inside the grid.
+func clipOrigin(s contract.WorldSnapshot, w, h int32) (origX, origY int32) {
+	if w >= s.Width {
+		origX = 0
+	} else {
+		origX = (s.Width - w) / 2
+	}
+	if h >= s.Height {
+		origY = 0
+	} else {
+		origY = (s.Height - h) / 2
+	}
+	return origX, origY
 }
 
 var _ Renderer = (*ANSI)(nil)
