@@ -22,12 +22,17 @@ import "citiesandzombies/contract"
 // tick WaveInterval * N, so Wave 1 lands at tick 100.
 const WaveInterval int64 = 100
 
-// WaveCount is the number of zombies Wave N spawns: 1 + floor(N * 1.2)
-// (DESIGN.md difficulty curve, STORIES.md Story 2). Integer arithmetic
-// keeps the floor exact: floor(1.2*N) == (6*N)/5 for N >= 0. Float
-// arithmetic would truncate 1.2*N to 119.999... at N=100 and drift.
+// WaveGrowth is the single tunable knob for wave size (Story 8 criterion:
+// "difficulty curve is tunable via a single constant"). Wave N spawns
+// 1 + floor(N * WaveGrowth) zombies. Playtest feedback 2026-12-15: growth
+// 1.2 climbed too slowly; user chose 2.0.
+const WaveGrowth = 2.0
+
+// WaveCount is the number of zombies Wave N spawns: 1 + floor(N * WaveGrowth).
+// The epsilon keeps float representation error from drifting the floor at
+// integral products (e.g. N=50 with growth 1.2).
 func WaveCount(n int64) int {
-	return 1 + int((n*6)/5)
+	return 1 + int(float64(n)*WaveGrowth+1e-9)
 }
 
 // waveScheduler owns the wave clock and the wave-derived snapshot HUD

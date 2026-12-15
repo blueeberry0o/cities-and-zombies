@@ -105,6 +105,7 @@ Legend: **[ASK]** = only the designer can decide · **[ASSUME]** = safe default 
 | 10 | Save/load, repo, tests | DECIDED: no save in v1; GitHub repo later; unit tests for waves/pathing |
 | 11 | Color fallback: NO_COLOR set (any non-empty value), TERM unset/"dumb", or non-TTY stdout ⇒ monochrome mode (city = `#` glyphs, empty = space); color mode unchanged (256-color) | DECIDED (Story 1 fix, client-only, detection rule in client/color.go) |
 | 12 | Clip window shows grid CENTER (city); zombie spawns live on grid BORDERS, so on terminals smaller than 200x150 zombies are off-screen by design — the status line (`tick | wave | alive`) is the pressure signal there. Zoom/scale/minimap views queued as expansion material | DECIDED (Story 2, user-confirmed playtest observation 2026-12-15) |
+| 13 | Wave growth rate default 1.2 → 2.0, exposed as single tunable constant game.WaveGrowth (playtest feedback: alive climbed too slowly; user chose 2.0) | DECIDED (Story 2 playtest tuning 2026-12-15) |
 
 ## RTS Consequences (design fallout from the RTS decision)
 

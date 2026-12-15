@@ -34,7 +34,7 @@ func zombieEntityCount(ents []contract.EntityView) int {
 }
 
 // TestWaveCurve is the Story 2 table-driven proof of the wave curve:
-// Wave N spawns exactly 1 + floor(N * 1.2) zombies. Zombies accumulate
+// Wave N spawns exactly 1 + floor(N * WaveGrowth) zombies. Zombies accumulate
 // (Story 2 has no combat), so after N waves the alive count is the sum of
 // WaveCount(1..N). It exercises N = 1, 10, 50, 100 (and neighbors) by
 // running the simulation to each wave tick and counting zombie entities,
@@ -55,11 +55,11 @@ func TestWaveCurve(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// Independent restatement of the curve: 1 + floor(1.2*n), with an
+			// Independent restatement of the curve: 1 + floor(N * WaveGrowth), with an
 			// epsilon so float representation error cannot mask drift.
 			cum := int64(0)
 			for n := int64(1); n <= tc.n; n++ {
-				cum += int64(1 + int(float64(n)*1.2+1e-9))
+				cum += int64(1 + int(float64(n)*WaveGrowth+1e-9))
 			}
 			w := NewGame(42)
 			var snap contract.WorldSnapshot
@@ -105,7 +105,7 @@ func TestWaveCurve(t *testing.T) {
 // with an epsilon-guarded float so a truncation drift cannot pass.
 func TestWaveCountFormula(t *testing.T) {
 	for n := int64(1); n <= 500; n++ {
-		if got, want := WaveCount(n), 1+int(float64(n)*1.2+1e-9); got != want {
+		if got, want := WaveCount(n), 1+int(float64(n)*WaveGrowth+1e-9); got != want {
 			t.Fatalf("WaveCount(%d) = %d, want %d", n, got, want)
 		}
 	}
