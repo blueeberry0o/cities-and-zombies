@@ -88,11 +88,34 @@ func gridAndStatusLines(frame string) (grid []string, status string) {
 	return lines[:len(lines)-1], lines[len(lines)-1]
 }
 
-// statusFor returns a snapshot carrying the given HUD fields (tick,
-// wave, alive zombies) on top of the fixture grid. Fixture data.
-func statusFor(s contract.WorldSnapshot, tick, wave, alive int64) contract.WorldSnapshot {
-	s.Tick, s.Wave, s.AliveZombies = tick, wave, alive
+// hudSnapshot carries the Story 4 HUD fields in fixture form: tick, wave,
+// alive zombies, city HP/max, score, kills, and the GameOver flag.
+type hudSnapshot struct {
+	tick, wave, alive int64
+	cityHP, cityMaxHP int64
+	score, kills      int64
+	gameOver          bool
+}
+
+// statusFor returns a snapshot carrying the given HUD fields on top of the
+// fixture grid. Fixture data.
+func statusFor(s contract.WorldSnapshot, h hudSnapshot) contract.WorldSnapshot {
+	s.Tick = h.tick
+	s.Wave = h.wave
+	s.AliveZombies = h.alive
+	s.CityHP = h.cityHP
+	s.CityMaxHP = h.cityMaxHP
+	s.Score = h.score
+	s.Kills = h.kills
+	s.GameOver = h.gameOver
 	return s
+}
+
+// wantStatusLine is the Story 4 status line for a HUD fixture: plain text
+// trailing the grid, identical in both color modes.
+func wantStatusLine(h hudSnapshot) string {
+	return fmt.Sprintf("tick %d | wave %d | alive %d | city %d/%d | score %d",
+		h.tick, h.wave, h.alive, h.cityHP, h.cityMaxHP, h.score)
 }
 
 // newColorRenderer returns a renderer in forced color mode. Detection is
@@ -510,10 +533,11 @@ func TestNoColorModeHonorsNoColorEnv(t *testing.T) {
 	}
 }
 
-// TestStatusLineBothModes asserts the Story 2 status line ("tick %d |
-// wave %d | alive %d") is present, plain text, with the exact numbers
-// from the snapshot, in BOTH color and no-color modes, and that it is the
-// frame's last visible line (extra output below the grid, not a grid row).
+// TestStatusLineBothModes asserts the Story 4 status line ("tick %d |
+// wave %d | alive %d | city %d/%d | score %d") is present, plain text,
+// with the exact numbers from the snapshot, in BOTH color and no-color
+// modes, and that it is the frame's last HUD line (extra output below the
+// grid, not a grid row).
 func TestStatusLineBothModes(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -528,12 +552,13 @@ func TestStatusLineBothModes(t *testing.T) {
 			var out bytes.Buffer
 			r := NewANSI(&out)
 			r.Color = tc.color
-			s := statusFor(snapshot(200, 150, 96, 72, 7, 5), 250, 2, 5)
+			h := hudSnapshot{tick: 250, wave: 2, alive: 5, cityHP: 480, cityMaxHP: 500, score: 2}
+			s := statusFor(snapshot(200, 150, 96, 72, 7, 5), h)
 			if err := r.Render(s); err != nil {
 				t.Fatalf("Render: %v", err)
 			}
 			_, status := gridAndStatusLines(out.String())
-			want := fmt.Sprintf("tick %d | wave %d | alive %d", 250, 2, 5)
+			want := wantStatusLine(h)
 			if status != want {
 				t.Errorf("status line = %q, want %q", status, want)
 			}
@@ -567,12 +592,13 @@ func TestStatusLineSurvivesClipWindows(t *testing.T) {
 			var out bytes.Buffer
 			r := NewANSI(&out)
 			r.Size = size
-			s := statusFor(snapshot(200, 150, 96, 72, 7, 5), 250, 2, 5)
+			h := hudSnapshot{tick: 250, wave: 2, alive: 5, cityHP: 480, cityMaxHP: 500, score: 2}
+			s := statusFor(snapshot(200, 150, 96, 72, 7, 5), h)
 			if err := r.Render(s); err != nil {
 				t.Fatalf("Render: %v", err)
 			}
 			_, status := gridAndStatusLines(out.String())
-			want := fmt.Sprintf("tick %d | wave %d | alive %d", 250, 2, 5)
+			want := wantStatusLine(h)
 			if status != want {
 				t.Errorf("status line = %q, want %q", status, want)
 			}
@@ -587,7 +613,8 @@ func TestStatusLineUnknownKindSafety(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	var out bytes.Buffer
 	r := NewANSI(&out)
-	s := statusFor(snapshot(10, 5, 0, 0, 1, 1), 250, 2, 5)
+	h := hudSnapshot{tick: 250, wave: 2, alive: 5, cityHP: 480, cityMaxHP: 500, score: 2}
+	s := statusFor(snapshot(10, 5, 0, 0, 1, 1), h)
 	s.Cells[0] = contract.CellState{Kind: contract.Kind(200), IsCity: false}
 	if err := r.Render(s); err != nil {
 		t.Fatalf("Render: %v", err)
@@ -599,7 +626,7 @@ func TestStatusLineUnknownKindSafety(t *testing.T) {
 		t.Errorf("cell glyphs = %d, want 50", n)
 	}
 	_, status := gridAndStatusLines(out.String())
-	if want := fmt.Sprintf("tick %d | wave %d | alive %d", 250, 2, 5); status != want {
+	if want := wantStatusLine(h); status != want {
 		t.Errorf("status line = %q, want %q", status, want)
 	}
 }

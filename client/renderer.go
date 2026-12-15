@@ -43,12 +43,20 @@ type TerminalSize struct {
 // consistent with the color mode's neutral fallback for unknown kinds).
 // Frame structure (hide cursor, clear, draw, reset) is identical in both
 // modes. After the grid, every frame carries a plain-text STATUS LINE
-// ("tick %d | wave %d | alive %d") so wave pressure is visible even when
-// zombies spawn off-screen on the grid borders (Story 2). The status line
-// is deliberately UNCOLORED in both modes: the frame's trailing reset makes
-// it plain in color mode and stays free of SGR in no-color mode, and it is
+// ("tick %d | wave %d | alive %d | city H/M | score S") so wave pressure
+// and city health are visible even when zombies spawn off-screen on the
+// grid borders (Story 2) or chew the city (Story 4). The status line is
+// deliberately UNCOLORED in both modes: the frame's trailing reset makes it
+// plain in color mode and stays free of SGR in no-color mode, and it is
 // extra output below the grid, never part of it (1 cell = 1 char holds for
 // the grid).
+//
+// Game-over screen: when snapshot.GameOver is true, two extra plain-text
+// lines trail the status line — a "GAME OVER" banner with the run's
+// summary (waves survived, kills, score) and a "press any key to restart"
+// prompt. The frozen world stays visible BEHIND the banner (the banner is
+// appended after the grid, not drawn over it), so the final board state
+// remains readable; the renderer never mutates or hides the grid.
 //
 // Graceful degradation: if Size is smaller than the snapshot grid, the
 // grid is CLIPPED to a Size-sized window CENTERED ON THE GRID MIDDLE
@@ -121,8 +129,9 @@ func cellGlyph(c contract.CellState) byte {
 }
 
 // Render writes one full frame: hide cursor, home + clear, draw every
-// visible cell, draw the plain-text status line (tick | wave | alive),
-// reset color, show the cursor. Visible cells are the intersection of the
+// visible cell, draw the plain-text status line (tick | wave | alive | city
+// HP | score) — plus the GAME OVER banner when the snapshot says the game
+// is over — then reset color and show the cursor. Visible cells are the intersection of the
 // snapshot grid and the renderer's Size; the status line sits BELOW the
 // grid as extra output and is not a grid row.
 func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
@@ -177,8 +186,19 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	// and never counts as a cell; the grid's last row has no trailing
 	// newline, so add one here.
 	b.WriteString("\n")
-	fmt.Fprintf(b, "tick %d | wave %d | alive %d",
-		snapshot.Tick, snapshot.Wave, snapshot.AliveZombies)
+	fmt.Fprintf(b, "tick %d | wave %d | alive %d | city %d/%d | score %d",
+		snapshot.Tick, snapshot.Wave, snapshot.AliveZombies,
+		snapshot.CityHP, snapshot.CityMaxHP, snapshot.Score)
+
+	// Game-over screen (Story 4): plain-text banner trailing the status
+	// line, same uncolored treatment. The frozen world stays visible above
+	// it; the banner is extra output, never part of the grid.
+	if snapshot.GameOver {
+		b.WriteString("\n\nGAME OVER\n")
+		fmt.Fprintf(b, "waves survived: %d | kills: %d | score: %d\n",
+			snapshot.Wave, snapshot.Kills, snapshot.Score)
+		b.WriteString("press any key to restart")
+	}
 
 	// Reset color and show the cursor.
 	b.WriteString("\x1b[0m\x1b[?25h")
