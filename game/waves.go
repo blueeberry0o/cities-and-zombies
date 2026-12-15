@@ -1,7 +1,5 @@
 package game
 
-import "citiesandzombies/contract"
-
 // Story 2: wave scheduler. Waves are purely time-driven: Wave N fires when
 // World.tick first reaches WaveInterval*N, i.e. Wave N lands exactly at
 // tick 100*N (Wave 1 at tick 100, the first 10-second mark at 10 tps).
@@ -62,16 +60,7 @@ func (s *waveScheduler) fire(tick int64, w *World) bool {
 	n := WaveCount(s.wave)
 	for i := 0; i < n; i++ {
 		x, y := w.edgeCell()
-		c := &w.cells[int(y)*Width+int(x)]
-		c.Kind = contract.KindZombie
-		w.entities = append(w.entities, contract.EntityView{
-			ID:   w.nextEntityID(),
-			Kind: contract.KindZombie,
-			Pos:  contract.Vec2{X: int32(x), Y: int32(y)},
-			// Zombie HP is meaningless in Story 2 (expansion material).
-			HP:    0,
-			MaxHP: 0,
-		})
+		w.addZombie(x, y)
 	}
 	s.aliveZombies += int64(n)
 	s.nextWaveTick += WaveInterval
@@ -100,11 +89,4 @@ func (w *World) edgeCell() (x, y int) {
 	default: // right edge
 		return Width - 1, w.rng.Intn(Height)
 	}
-}
-
-// nextEntityID hands out the next stable entity ID. IDs are monotonically
-// increasing and never reused within a session (contract rule).
-func (w *World) nextEntityID() int64 {
-	w.nextID++
-	return w.nextID
 }

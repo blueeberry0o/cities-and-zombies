@@ -67,9 +67,13 @@ type EntityView struct {
 	HP, MaxHP int32
 }
 
-// WorldSnapshot is the complete, immutable view of one tick of the world.
+// WorldSnapshot is the complete, read-only view of one tick of the world.
 // The sim produces one snapshot per tick; the client renders the newest one.
-// Snapshot is a value type: the sim must not mutate it after publishing.
+// Buffer reuse (ping-pong): Cells and Entities reference sim-owned buffers
+// that alternate on a 2-tick cycle. A published snapshot's buffers are
+// stable while it is newest and for exactly one tick after; the tick after
+// that they may be recycled. Clients must render the newest snapshot
+// immediately and must not retain older snapshots across ticks.
 type WorldSnapshot struct {
 	Tick   int64
 	Width  int32

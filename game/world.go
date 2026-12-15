@@ -8,6 +8,17 @@
 //   - Deterministic: same seed + same command sequence -> same outputs.
 //     No map iteration, no goroutine scheduling order in the hot path.
 //   - No allocations in the hot loop: Step reuses pre-allocated buffers.
+//     Zombie movement, cell sync and snapshot publishing allocate nothing
+//     per tick; the flow-field Dijkstra allocates only on recompute, which
+//     happens only when the grid mutates (wall placed/destroyed).
+//
+// Snapshot buffer strategy (ping-pong): cells and entities live in two
+// alternating buffers. Tick t writes buffer t%2; the buffer written at t-1
+// (referenced by the previous snapshot) is untouched during tick t and is
+// rewritten at t+1. A published snapshot's buffers are therefore stable
+// while it is newest and for one tick after; clients render the newest
+// snapshot immediately and do not retain older ones across ticks (contract
+// documents this reuse).
 package game
 
 import (
@@ -27,31 +38,43 @@ const (
 	// cityW, cityH size the initial city cluster rectangle.
 	cityW = 7
 	cityH = 5
+
+	// WallHP is the hit points of a placed wall. Story 3 chew rule: each
+	// zombie adjacent to a blocking wall removes 1 HP per tick, so a lone
+	// zombie chews through in WallHP ticks.
+	WallHP int32 = 10
 )
 
 // World holds the simulation state. All mutable state lives in flat,
 // pre-allocated slices; nothing in this package may hold I/O resources.
 type World struct {
-	// cells is the static grid layer, row-major (y*Width + x).
-	cells []contract.CellState
-	// entities is the read-only entity projection published in every
-	// snapshot. Story 1 publishes one EntityView per city-cluster cell;
-	// later stories append/mutate this buffer in place.
+	// cellBufs/entBufs are the ping-pong snapshot buffers (see package doc).
+	// entLog is the append-only entity source of truth; each tick copies it
+	// into the working buffer so published snapshots stay stable per contract.
+	entLog   []contract.EntityView
+	cellBufs [2][]contract.CellState
+	entBufs  [2][]contract.EntityView
+	// cells/entities point at the buffer written by the current tick.
+	cells    []contract.CellState
 	entities []contract.EntityView
+	// pos holds zombie grid positions in spawn order (index order = the
+	// deterministic processing order for movement).
+	pos []contract.Vec2
+	// newpos is the movement scratch buffer (simultaneous updates).
+	newpos []contract.Vec2
 	// rng is the simulation's only randomness source, seeded by NewGame.
-	// The wave scheduler consumes it; no other randomness exists.
 	rng *rand.Rand
 	// waves is the Story 2 wave clock (count, timing, HUD fields).
 	waves waveScheduler
 	// nextID hands out stable entity IDs; the city cluster primes it and
 	// zombie waves continue the sequence.
 	nextID int64
-	// cellBuf is the working copy of cells. On tick boundaries where the
-	// cell layer mutates (wave ticks), Step copy-on-publishes: the
-	// snapshot gets a freshly copied cell buffer and cellBuf switches to a
-	// private working copy. See waves.go for the strategy note.
-	cellBuf []contract.CellState
-	tick    int64
+	// flow is the Story 3 distance field from the city cluster.
+	flow flowField
+	// dirty marks that the grid mutated and the flow field must be rebuilt
+	// at the next Step.
+	dirty bool
+	tick  int64
 }
 
 // NewGame constructs the initial world deterministically from seed.
@@ -59,26 +82,27 @@ type World struct {
 // city cluster itself is fixed near the grid center for now.
 func NewGame(seed int64) *World {
 	w := &World{
-		cellBuf: make([]contract.CellState, Width*Height),
-		rng:     rand.New(rand.NewSource(seed)),
+		cellBufs: [2][]contract.CellState{
+			make([]contract.CellState, Width*Height),
+			make([]contract.CellState, Width*Height),
+		},
+		entBufs: [2][]contract.EntityView{
+			make([]contract.EntityView, 0, cityW*cityH),
+			make([]contract.EntityView, 0, cityW*cityH),
+		},
+		pos:    make([]contract.Vec2, 0, 1024),
+		newpos: make([]contract.Vec2, 0, 1024),
+		entLog: make([]contract.EntityView, 0, cityW*cityH),
+		rng:    rand.New(rand.NewSource(seed)),
+		flow:   newFlowField(),
 	}
-	w.cells = w.cellBuf
+	w.cells = w.cellBufs[0]
+	w.entities = w.entBufs[0]
 	w.waves.nextWaveTick = WaveInterval // Wave 1 lands at tick 100.
+	w.dirty = true                      // first Step rebuilds the flow field from the city.
 	w.placeCityCluster()
 	w.buildEntities()
 	return w
-}
-
-// copyOnPublish implements the copy-on-publish snapshot strategy: allocate
-// a fresh cell buffer, copy the working grid into it, and make it the new
-// working buffer. The old buffer keeps being referenced by previously
-// published snapshots and is never written again, so every published
-// snapshot stays immutable forever (contract rule).
-func (w *World) copyOnPublish() {
-	fresh := make([]contract.CellState, Width*Height)
-	copy(fresh, w.cellBuf)
-	w.cellBuf = fresh
-	w.cells = fresh
 }
 
 // placeCityCluster stamps one filled cityW x cityH rectangle of
@@ -100,11 +124,10 @@ func (w *World) placeCityCluster() {
 // cluster, with stable IDs starting at 1. HP/MaxHP are placeholders
 // (1/1); real city HP belongs to Story 4.
 func (w *World) buildEntities() {
-	w.entities = make([]contract.EntityView, 0, cityW*cityH)
 	for y := Height/2 - cityH/2; y < Height/2-cityH/2+cityH; y++ {
 		for x := Width/2 - cityW/2; x < Width/2-cityW/2+cityW; x++ {
 			w.nextID++
-			w.entities = append(w.entities, contract.EntityView{
+			w.entLog = append(w.entLog, contract.EntityView{
 				ID:    w.nextID,
 				Kind:  contract.KindCity,
 				Pos:   contract.Vec2{X: int32(x), Y: int32(y)},
@@ -115,25 +138,158 @@ func (w *World) buildEntities() {
 	}
 }
 
+// addZombie records a new zombie at (x, y): position entry plus entity
+// view. The cell-layer KindZombie stamp is maintained by the movement
+// phase each tick, not here.
+func (w *World) addZombie(x, y int) {
+	w.pos = append(w.pos, contract.Vec2{X: int32(x), Y: int32(y)})
+	w.nextID++
+	w.entLog = append(w.entLog, contract.EntityView{
+		ID:    w.nextID,
+		Kind:  contract.KindZombie,
+		Pos:   contract.Vec2{X: int32(x), Y: int32(y)},
+		HP:    0,
+		MaxHP: 0,
+	})
+}
+
+// placeWall implements the CmdBuild command: a wall cell may only replace
+// empty ground. Returns false when the placement is rejected (out of bounds
+// or occupied). Placement marks the flow field dirty.
+func (w *World) placeWall(x, y int) bool {
+	if x < 0 || x >= Width || y < 0 || y >= Height {
+		return false
+	}
+	i := y*Width + x
+	if w.cells[i].Kind != contract.KindEmpty {
+		return false
+	}
+	w.cells[i].Kind = contract.KindWall
+	w.cells[i].WallHP = WallHP
+	w.dirty = true
+	return true
+}
+
+// chew applies the Story 3 chew rule: a zombie whose best step is a wall
+// removes 1 HP from that wall per tick; at 0 the wall becomes empty ground
+// and the flow field is marked dirty for the next tick.
+func (w *World) chew(v contract.Vec2) {
+	i := int(v.Y)*Width + int(v.X)
+	c := &w.cells[i]
+	if c.Kind != contract.KindWall {
+		return
+	}
+	c.WallHP--
+	if c.WallHP <= 0 {
+		*c = contract.CellState{}
+		w.dirty = true
+	}
+}
+
+// stepOne returns where the zombie at cur moves this tick: the 8-directional
+// neighbor with the lowest flow distance, when that distance improves on
+// cur. A wall as best neighbor is chewed, not entered. Zombies on city
+// cells (distance 0) and unreachable cells stay put.
+func (w *World) stepOne(cur contract.Vec2) contract.Vec2 {
+	d := w.flow.distAt(int(cur.Y)*Width + int(cur.X))
+	if d == flowINF || d == 0 {
+		return cur
+	}
+	best := cur
+	bestD := d
+	bestWall := false
+	for _, dir := range dirOrder {
+		nx, ny := int(cur.X)+dir[0], int(cur.Y)+dir[1]
+		if nx < 0 || nx >= Width || ny < 0 || ny >= Height {
+			continue
+		}
+		nd := w.flow.distAt(ny*Width + nx)
+		if nd < bestD {
+			bestD = nd
+			best = contract.Vec2{X: int32(nx), Y: int32(ny)}
+			bestWall = w.cells[ny*Width+nx].Kind == contract.KindWall
+		}
+	}
+	if bestD >= d {
+		return cur
+	}
+	if bestWall {
+		w.chew(best)
+		return cur
+	}
+	return best
+}
+
+// moveZombies applies one step per zombie, simultaneously (scratch buffer),
+// and keeps the cell-layer KindZombie stamps in sync: old stamps cleared,
+// new stamps set on non-city cells. Zero allocations per tick.
+func (w *World) moveZombies() {
+	if len(w.pos) == 0 {
+		return
+	}
+	if cap(w.newpos) < len(w.pos) {
+		w.newpos = make([]contract.Vec2, len(w.pos))
+	}
+	w.newpos = w.newpos[:0]
+	for i := range w.pos {
+		o := w.pos[i]
+		oi := int(o.Y)*Width + int(o.X)
+		if w.cells[oi].Kind == contract.KindZombie && !w.cells[oi].IsCity {
+			w.cells[oi].Kind = contract.KindEmpty
+		}
+		w.newpos = append(w.newpos, w.stepOne(o))
+	}
+	copy(w.pos, w.newpos)
+	for i := range w.pos {
+		n := w.pos[i]
+		ni := int(n.Y)*Width + int(n.X)
+		if !w.cells[ni].IsCity {
+			w.cells[ni].Kind = contract.KindZombie
+		}
+	}
+}
+
 // Step advances the simulation exactly one tick and returns the resulting
-// snapshot. Commands are accepted and ignored (Story 2 has no player
-// effect). Snapshot-mutation strategy is copy-on-publish (see waves.go):
-// when a wave fires, the working cell buffer is swapped for a fresh copy
-// BEFORE the wave stamps into it, so buffers handed to previously published
-// snapshots are never written again and every published snapshot stays
-// immutable forever. Non-wave ticks alias the working buffer (zero allocs),
-// keeping the Story 3 hot loop feasible.
-func (w *World) Step(_ []contract.Command) contract.WorldSnapshot {
+// snapshot. Order within a tick: commands (walls) -> flow-field rebuild when
+// dirty -> wave spawns -> zombie movement -> snapshot publish. Commands other
+// than CmdBuild are ignored in Story 3 (units/towers arrive in Stories 5-6).
+func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 	w.tick++
-	if w.waves.due(w.tick) {
-		w.copyOnPublish()
+	p := w.tick % 2
+	// Ping-pong: the working buffer starts as an exact copy of last tick's
+	// published state, so the buffer a previous snapshot references is never
+	// written during this tick (contract's one-tick stability guarantee).
+	copy(w.cellBufs[p], w.cellBufs[1-p])
+	w.cells = w.cellBufs[p]
+
+	for _, c := range cmds {
+		if c.Type == contract.CmdBuild {
+			w.placeWall(int(c.Target.X), int(c.Target.Y))
+		}
+	}
+	if w.dirty {
+		w.flow.recompute(w.cells)
+		w.dirty = false
 	}
 	w.waves.fire(w.tick, w)
+	// Entity view is rebuilt from the append-only log AFTER this tick's
+	// spawns: the log is the source of truth, the ping-pong buffers are
+	// published projections of it.
+	if cap(w.entBufs[p]) < len(w.entLog) {
+		w.entBufs[p] = make([]contract.EntityView, 0, len(w.entLog)*2+cityW*cityH)
+	}
+	w.entBufs[p] = w.entBufs[p][:len(w.entLog)]
+	copy(w.entBufs[p], w.entLog)
+	w.entities = w.entBufs[p]
+	w.moveZombies()
+	for i := range w.pos {
+		w.entities[cityW*cityH+i].Pos = w.pos[i]
+	}
 	return contract.WorldSnapshot{
 		Tick:         w.tick,
 		Width:        Width,
 		Height:       Height,
-		Cells:        w.cellBuf,
+		Cells:        w.cells,
 		Entities:     w.entities,
 		Wave:         w.waves.wave,
 		AliveZombies: w.waves.aliveZombies,
