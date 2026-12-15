@@ -33,13 +33,15 @@ type TerminalSize struct {
 // plain escape sequences — stdlib only, no terminal library.
 //
 // Color modes: when Color is true, cells are distinguished by 256-color
-// SGR foreground codes (unchanged palette). When Color is false (see
-// DetectColorEnabled: NO_COLOR, TERM unset/"dumb", or non-TTY stdout),
-// the city is drawn by SHAPE instead of color: city cells are '#',
-// empty ground is a space. Walls and unknown kinds render as a space in
-// no-color mode (neutral, consistent with the color mode's neutral
-// fallback for unknown kinds). Frame structure (hide cursor, clear,
-// draw, reset) is identical in both modes.
+// SGR foreground codes (unchanged palette): city is blue (38;5;33),
+// zombie is green (38;5;46), empty ground is near-black (38;5;16). When
+// Color is false (see DetectColorEnabled: NO_COLOR, TERM unset/"dumb",
+// or non-TTY stdout), cells are drawn by SHAPE instead of color: city
+// cells are '#', zombie cells are 'z', empty ground is a space. Walls
+// and unknown kinds render as a space in no-color mode (neutral,
+// consistent with the color mode's neutral fallback for unknown kinds).
+// Frame structure (hide cursor, clear, draw, reset) is identical in both
+// modes.
 //
 // Graceful degradation: if Size is smaller than the snapshot grid, the
 // grid is CLIPPED to a Size-sized window CENTERED ON THE GRID MIDDLE
@@ -76,9 +78,10 @@ func NewANSI(w io.Writer) *ANSI {
 // kinds render as neutral (colEmpty) and never crash the client
 // (contract.Kind doc).
 const (
-	colEmpty = "\x1b[38;5;16m"  // near-black: empty ground
-	colCity  = "\x1b[38;5;33m"  // blue: city cells
-	colWall  = "\x1b[38;5;245m" // grey: walls (present-day placeholder)
+	colEmpty  = "\x1b[38;5;16m"  // near-black: empty ground
+	colCity   = "\x1b[38;5;33m"  // blue: city cells
+	colZombie = "\x1b[38;5;46m"  // green: zombie cells (DESIGN.md: green = zombie)
+	colWall   = "\x1b[38;5;245m" // grey: walls (present-day placeholder)
 )
 
 // cellColor returns the ANSI foreground sequence for a grid cell.
@@ -86,6 +89,8 @@ func cellColor(c contract.CellState) string {
 	switch {
 	case c.IsCity || c.Kind == contract.KindCity:
 		return colCity
+	case c.Kind == contract.KindZombie:
+		return colZombie
 	case c.Kind == contract.KindWall:
 		return colWall
 	default:
@@ -94,11 +99,16 @@ func cellColor(c contract.CellState) string {
 }
 
 // cellGlyph returns the monochrome shape for a grid cell: '#' for city
-// cells, a space for empty ground, walls, and unknown kinds. In no-color
-// mode the city is visible by SHAPE, not color.
+// cells, 'z' for zombie cells, a space for empty ground, walls, and
+// unknown kinds. In no-color mode cells are visible by SHAPE, not color;
+// 'z' is distinct from '#' (city) and ' ' (empty), keeping 1 cell = 1
+// character.
 func cellGlyph(c contract.CellState) byte {
 	if c.IsCity || c.Kind == contract.KindCity {
 		return '#'
+	}
+	if c.Kind == contract.KindZombie {
+		return 'z'
 	}
 	return ' '
 }
