@@ -103,6 +103,7 @@ Legend: **[ASK]** = only the designer can decide · **[ASSUME]** = safe default 
 | 8 | Target platforms | OPEN (Go cross-compiles; terminal v1 runs on Linux/macOS/Windows Terminal — no code impact) |
 | 9 | "Playable point" trigger for multiplayer work | DECIDED: human gusto — unpredictable by design, no formal trigger |
 | 10 | Save/load, repo, tests | DECIDED: no save in v1; GitHub repo later; unit tests for waves/pathing |
+| 11 | Color fallback: NO_COLOR set (any non-empty value), TERM unset/"dumb", or non-TTY stdout ⇒ monochrome mode (city = `#` glyphs, empty = space); color mode unchanged (256-color) | DECIDED (Story 1 fix, client-only, detection rule in client/color.go) |
 
 ## RTS Consequences (design fallout from the RTS decision)
 
