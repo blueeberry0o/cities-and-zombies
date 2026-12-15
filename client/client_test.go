@@ -330,6 +330,119 @@ func TestNoColorModeCityIsShapeNotColor(t *testing.T) {
 	}
 }
 
+// snapshotWithZombies builds a synthetic snapshot: w*h empty ground, a
+// filled city block at (cX, cY, cW, cH), plus zombie cells at the given
+// grid positions, each with Kind == contract.KindZombie. Fixture data,
+// not simulation logic.
+func snapshotWithZombies(w, h int32, cX, cY, cW, cH int32, zombies []contract.Vec2) contract.WorldSnapshot {
+	s := snapshot(w, h, cX, cY, cW, cH)
+	for _, z := range zombies {
+		s.Cells[z.Y*w+z.X] = contract.CellState{Kind: contract.KindZombie}
+	}
+	return s
+}
+
+// TestANSIZombieCellsAreGreen: in color mode, the zombie green SGR is
+// emitted for zombie cells only. Fixture: 10x5 grid, no city block, one
+// contiguous 5-cell zombie row on row 2 -> exactly one green run, zero
+// city color anywhere.
+func TestANSIZombieCellsAreGreen(t *testing.T) {
+	var out bytes.Buffer
+	r := newColorRenderer(&out) // forced color mode; Size unknown -> full grid
+	s := snapshotWithZombies(10, 5, 0, 0, 0, 0, []contract.Vec2{
+		{X: 2, Y: 2}, {X: 3, Y: 2}, {X: 4, Y: 2}, {X: 5, Y: 2}, {X: 6, Y: 2},
+	})
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if n := strings.Count(frame, colZombie); n != 1 {
+		t.Errorf("zombie green emitted %d times, want 1 (one run for the zombie row)", n)
+	}
+	if n := strings.Count(frame, colCity); n != 0 {
+		t.Errorf("city color emitted %d times for a zombie-only grid, want 0", n)
+	}
+	if n := countNonEscapedCells(frame); n != 50 {
+		t.Errorf("cell glyphs = %d, want 50", n)
+	}
+}
+
+// TestANSIZombieGreenDistinctFromCityAndEmpty: green must be its own
+// 256-color SGR sequence, distinct from the city blue and the empty
+// near-black, so zombies are distinguishable at a glance.
+func TestANSIZombieGreenDistinctFromCityAndEmpty(t *testing.T) {
+	if colZombie == colCity || colZombie == colEmpty {
+		t.Fatalf("zombie color must be distinct: zombie=%q city=%q empty=%q", colZombie, colCity, colEmpty)
+	}
+	if !strings.Contains(colZombie, "38;5;") {
+		t.Errorf("colZombie %q is not a 256-color SGR foreground sequence", colZombie)
+	}
+}
+
+// TestNoColorModeZombiesAreGlyphZ: in no-color mode the zombie is
+// visible by SHAPE: exactly one 'z' glyph per zombie cell (ground truth
+// count from the fixture) and every other cell is a space or '#'.
+func TestNoColorModeZombiesAreGlyphZ(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := NewANSI(&out) // detection must see NO_COLOR -> no-color mode
+	if r.Color {
+		t.Fatal("NewANSI must detect no-color when NO_COLOR is set")
+	}
+	// Known fixture: 10x5 grid, a 3x2 city block, and 4 zombie cells at
+	// known positions — the 'z' count must equal the zombie count.
+	zombies := []contract.Vec2{{X: 0, Y: 0}, {X: 9, Y: 4}, {X: 1, Y: 4}, {X: 2, Y: 0}}
+	s := snapshotWithZombies(10, 5, 3, 1, 3, 2, zombies)
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if strings.Contains(frame, "38;5;") {
+		t.Error("no-color frame must not contain SGR color codes")
+	}
+	if n := strings.Count(frame, "z"); n != len(zombies) {
+		t.Errorf("'z' glyphs = %d, want %d", n, len(zombies))
+	}
+	if n := strings.Count(frame, "#"); n != 6 {
+		t.Errorf("'#' glyphs = %d, want 6", n)
+	}
+	// Every cell is accounted for: 50 cells = len(zombies) 'z' + 6 '#' + spaces.
+	if n := strings.Count(frame, " "); n != 50-len(zombies)-6 {
+		t.Errorf("space glyphs = %d, want %d", n, 50-len(zombies)-6)
+	}
+}
+
+// TestZombieGlyphDistinctFromCityAndEmpty: in no-color mode 'z' must be
+// distinct from '#' (city) and ' ' (empty), keeping 1 cell = 1 character
+// and the three states visually separable.
+func TestZombieGlyphDistinctFromCityAndEmpty(t *testing.T) {
+	z := cellGlyph(contract.CellState{Kind: contract.KindZombie})
+	city := cellGlyph(contract.CellState{Kind: contract.KindCity, IsCity: true})
+	empty := cellGlyph(contract.CellState{Kind: contract.KindEmpty})
+	if z == city || z == empty || city == empty {
+		t.Errorf("glyphs not distinct: zombie=%q city=%q empty=%q", z, city, empty)
+	}
+}
+
+// TestUnknownKindNotRenderedAsZombieSafety: an out-of-vocabulary Kind
+// renders as a space (never as 'z') and never crashes, in no-color mode.
+func TestUnknownKindNotRenderedAsZombieSafety(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := NewANSI(&out)
+	s := snapshot(10, 5, 0, 0, 1, 1)
+	s.Cells[0] = contract.CellState{Kind: contract.Kind(200), IsCity: false}
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if n := strings.Count(out.String(), "z"); n != 0 {
+		t.Errorf("unknown kind rendered as 'z' %d times, want 0", n)
+	}
+	if n := countNonEscapedCells(out.String()); n != 50 {
+		t.Errorf("cell glyphs = %d, want 50", n)
+	}
+}
+
 func TestNoColorModeHonorsNoColorEnv(t *testing.T) {
 	// End-to-end env rule: with a color-friendly TERM, NO_COLOR alone
 	// must disable color at the env level, and the frame carries no SGR.
