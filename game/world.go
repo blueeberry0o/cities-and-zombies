@@ -43,6 +43,13 @@ const (
 	// zombie adjacent to a blocking wall removes 1 HP per tick, so a lone
 	// zombie chews through in WallHP ticks.
 	WallHP int32 = 10
+
+	// maxStack is the occupancy cap per cell for siege spreading: a stuck
+	// zombie shuffles laterally toward a same-distance cell below the cap,
+	// so a piled group spreads over many fields instead of one
+	// (user change request 2026-12-15: "not 1 zombie per field but
+	// multiple fields").
+	maxStack = 4
 )
 
 // World holds the simulation state. All mutable state lives in flat,
@@ -60,8 +67,11 @@ type World struct {
 	// pos holds zombie grid positions in spawn order (index order = the
 	// deterministic processing order for movement).
 	pos []contract.Vec2
-	// newpos is the movement scratch buffer (simultaneous updates).
-	newpos []contract.Vec2
+	// occ counts zombies per cell (row-major). Movement tie-breaks toward
+	// less-crowded cells and stuck zombies shuffle laterally toward emptier
+	// ones, so a siege spreads over many cells instead of piling on one
+	// (user change request 2026-12-15). Flat slice: no maps in the hot path.
+	occ []int32
 	// rng is the simulation's only randomness source, seeded by NewGame.
 	rng *rand.Rand
 	// waves is the Story 2 wave clock (count, timing, HUD fields).
@@ -91,7 +101,7 @@ func NewGame(seed int64) *World {
 			make([]contract.EntityView, 0, cityW*cityH),
 		},
 		pos:    make([]contract.Vec2, 0, 1024),
-		newpos: make([]contract.Vec2, 0, 1024),
+		occ:    make([]int32, Width*Height),
 		entLog: make([]contract.EntityView, 0, cityW*cityH),
 		rng:    rand.New(rand.NewSource(seed)),
 		flow:   newFlowField(),
@@ -143,6 +153,7 @@ func (w *World) buildEntities() {
 // phase each tick, not here.
 func (w *World) addZombie(x, y int) {
 	w.pos = append(w.pos, contract.Vec2{X: int32(x), Y: int32(y)})
+	w.occ[y*Width+x]++
 	w.nextID++
 	w.entLog = append(w.entLog, contract.EntityView{
 		ID:    w.nextID,
@@ -186,19 +197,40 @@ func (w *World) chew(v contract.Vec2) {
 	}
 }
 
-// stepOne returns where the zombie at cur moves this tick: the 8-directional
-// neighbor with the lowest flow distance, when that distance improves on
-// cur. A wall as best neighbor is chewed, not entered. Zombies on city
-// cells (distance 0) and unreachable cells stay put.
-func (w *World) stepOne(cur contract.Vec2) contract.Vec2 {
+// stepOne returns where the zombie at cur moves this tick. Two rules:
+//  1. Improving step: the 8-directional neighbor with the lowest flow
+//     distance, when that distance improves on cur. Ties break toward the
+//     less-crowded cell (fixed dirOrder order after occupancy), so marching
+//     columns also spread a little. A wall as best neighbor is chewed, not
+//     entered.
+//  2. Stuck shuffle: when no neighbor improves (the zombie is besieging),
+//     move laterally to a same-distance, less-crowded cell so sieges spread
+//     over many cells instead of piling on one. No shuffle when cur is
+//     already as empty as its same-distance neighbors (equilibrium: even
+//     ring coverage, no oscillation).
+func (w *World) stepOne(cur contract.Vec2, rot int) contract.Vec2 {
 	d := w.flow.distAt(int(cur.Y)*Width + int(cur.X))
 	if d == flowINF || d == 0 {
 		return cur
 	}
+	// Two deterministic rules, both occupancy-aware so stacked groups
+	// spread over multiple fields (change request 2026-12-15):
+	//  1. Improving step: neighbor with lowest flow distance AND occupancy
+	//     below maxStack. Ties break by rotation order (rot), so each
+	//     zombie in a group prefers a different direction.
+	//  2. Lateral shuffle when no improving step is available below the
+	//     cap (the zombie is stuck besieging or its path is capped):
+	//     move to a same-distance, below-cap, least-occupied neighbor
+	//     (rotation tie-break). This spreads sieges over many fields.
 	best := cur
 	bestD := d
 	bestWall := false
-	for _, dir := range dirOrder {
+	improved := false
+	shBest := cur
+	shOcc := int32(maxStack)
+	shFound := false
+	for k := 0; k < len(dirOrder); k++ {
+		dir := dirOrder[(rot+k)%len(dirOrder)]
 		nx, ny := int(cur.X)+dir[0], int(cur.Y)+dir[1]
 		if nx < 0 || nx >= Width || ny < 0 || ny >= Height {
 			continue
@@ -209,46 +241,57 @@ func (w *World) stepOne(cur contract.Vec2) contract.Vec2 {
 		if w.cells[ny*Width+nx].IsCity {
 			continue
 		}
-		nd := w.flow.distAt(ny*Width + nx)
-		if nd < bestD {
+		ni := ny*Width + nx
+		nd := w.flow.distAt(ni)
+		isWall := w.cells[ni].Kind == contract.KindWall
+		if nd < bestD && w.occ[ni] < maxStack {
 			bestD = nd
 			best = contract.Vec2{X: int32(nx), Y: int32(ny)}
-			bestWall = w.cells[ny*Width+nx].Kind == contract.KindWall
+			bestWall = isWall
+			improved = true
+		}
+		if nd == d && !isWall && w.occ[ni] < maxStack && w.occ[ni] < shOcc && w.occ[int(cur.Y)*Width+int(cur.X)] > 1 {
+			shBest = contract.Vec2{X: int32(nx), Y: int32(ny)}
+			shOcc = w.occ[ni]
+			shFound = true
 		}
 	}
-	if bestD >= d {
-		return cur
+	if improved {
+		if bestWall {
+			w.chew(best)
+			return cur
+		}
+		return best
 	}
-	if bestWall {
-		w.chew(best)
-		return cur
+	if shFound {
+		return shBest
 	}
-	return best
+	return cur
 }
 
-// moveZombies applies one step per zombie, simultaneously (scratch buffer),
-// and keeps the cell-layer KindZombie stamps in sync: old stamps cleared,
-// new stamps set on non-city cells. Zero allocations per tick.
+// moveZombies applies one step per zombie in index order, keeping the
+// cell-layer KindZombie stamps and the occupancy counts in sync inline:
+// occupancy is updated as each zombie moves, so later zombies in the same
+// tick see the true running occupancy and a stacked group spreads instead
+// of oscillating. Zero allocations per tick.
 func (w *World) moveZombies() {
 	if len(w.pos) == 0 {
 		return
 	}
-	if cap(w.newpos) < len(w.pos) {
-		w.newpos = make([]contract.Vec2, len(w.pos))
-	}
-	w.newpos = w.newpos[:0]
 	for i := range w.pos {
 		o := w.pos[i]
 		oi := int(o.Y)*Width + int(o.X)
-		if w.cells[oi].Kind == contract.KindZombie && !w.cells[oi].IsCity {
+		w.occ[oi]--
+		// Only clear the stamp when the last zombie leaves the cell: with
+		// stacking, a later zombie's stale old-position must not wipe a
+		// stamp another zombie just placed on the same cell.
+		if w.occ[oi] == 0 && w.cells[oi].Kind == contract.KindZombie && !w.cells[oi].IsCity {
 			w.cells[oi].Kind = contract.KindEmpty
 		}
-		w.newpos = append(w.newpos, w.stepOne(o))
-	}
-	copy(w.pos, w.newpos)
-	for i := range w.pos {
-		n := w.pos[i]
+		n := w.stepOne(o, i%len(dirOrder))
+		w.pos[i] = n
 		ni := int(n.Y)*Width + int(n.X)
+		w.occ[ni]++
 		if !w.cells[ni].IsCity {
 			w.cells[ni].Kind = contract.KindZombie
 		}

@@ -17,19 +17,17 @@ var cityRect = struct{ x0, y0, x1, y1 int }{
 // chebyshevToCity returns the 8-directional step distance from (x, y) to the
 // nearest city cell: the Chebyshev distance to the city rectangle.
 func chebyshevToCity(x, y int) int {
-	dx := x - cityRect.x0
-	if x > cityRect.x1 {
+	dx := 0
+	if x < cityRect.x0 {
+		dx = cityRect.x0 - x
+	} else if x > cityRect.x1 {
 		dx = x - cityRect.x1
 	}
-	if dx < 0 {
-		dx = -dx
-	}
-	dy := y - cityRect.y0
-	if y > cityRect.y1 {
+	dy := 0
+	if y < cityRect.y0 {
+		dy = cityRect.y0 - y
+	} else if y > cityRect.y1 {
 		dy = y - cityRect.y1
-	}
-	if dy < 0 {
-		dy = -dy
 	}
 	if dx > dy {
 		return dx
@@ -129,6 +127,39 @@ func TestWallChew(t *testing.T) {
 		t.Fatal("zombie never reached the city after chewing the box")
 	}
 	t.Logf("zombie breached the box and reached the city at tick %d", arrived)
+}
+
+// TestSiegeSpreading: zombies spawned stacked on one cell spread across
+// many cells once besieging (user change request 2026-12-15: "not 1 zombie
+// per field but multiple fields"). Occupancy-aware movement shuffles stuck
+// zombies laterally toward emptier same-distance cells.
+func TestSiegeSpreading(t *testing.T) {
+	w := NewGame(9)
+	const n = 40
+	for i := 0; i < n; i++ {
+		w.addZombie(5, 5)
+	}
+	for i := int64(1); i <= 200; i++ {
+		w.Step(nil)
+	}
+	counts := make(map[contract.Vec2]int)
+	for _, e := range w.entities[cityW*cityH:] {
+		counts[e.Pos]++
+	}
+	distinct, maxPer := 0, 0
+	for _, c := range counts {
+		distinct++
+		if c > maxPer {
+			maxPer = c
+		}
+	}
+	t.Logf("siege spread: %d zombies over %d cells (max %d per cell)", n, distinct, maxPer)
+	if distinct < 10 {
+		t.Errorf("siege did not spread: %d zombies on %d cells (want >= 10)", n, distinct)
+	}
+	if maxPer > 4 {
+		t.Errorf("siege piled: max %d zombies on one cell (want <= 4)", maxPer)
+	}
 }
 
 // TestMovementBudget1k: with 1,000+ zombies moving, a tick must stay far
