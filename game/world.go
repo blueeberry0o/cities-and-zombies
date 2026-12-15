@@ -93,12 +93,32 @@ type World struct {
 	// gameOver freezes the simulation once latched: no waves, no movement,
 	// Step returns the frozen state.
 	gameOver bool
-	// kills counts zombie deaths. Always 0 in Story 4 (zombies never die);
-	// Story 5+ increments it via World.killZombie (combat.go hook).
+	// kills counts zombie deaths. Story 5 increments it via World.killZombie
+	// (combat.go hook) when auto-defend damage drops a zombie to 0 HP.
 	kills int64
 	// zombieIDs[i] is the entity ID of the zombie at pos[i] (parallel
-	// slices). Only killZombie (Story 5+) reads it in Story 4.
+	// slices). killZombie keeps them in sync; Story 5 reads them when
+	// auto-defend kills zombies.
 	zombieIDs []int64
+	// zombieHP[i] is the hit points of the zombie at pos[i] (parallel
+	// slice). Story 5: auto-defend damage accumulates here; a zombie at
+	// <= 0 dies via killZombie in the same tick.
+	zombieHP []int32
+	// zombieTarget[i] is the Story 5 aggro target state for the zombie at
+	// pos[i]: index of the hunted unit in unitPos, or -1 when the zombie
+	// besieges the city. Plain data, recomputed every tick by aggroPhase
+	// (Aggro-Memory-Readiness: target state is data, decision is one pure
+	// function; a future memory feature adds a field here, not a redesign).
+	zombieTarget []int
+	// Story 5 unit state: parallel slices in unit index order, which IS
+	// the deterministic processing order (acceptance criterion 5). Units
+	// are finite: killUnit removes the entry permanently (no respawn until
+	// an economy story says otherwise).
+	unitPos  []contract.Vec2
+	unitHP   []int32
+	unitDest []contract.Vec2
+	unitIDs  []int64
+	unitOcc  []int32 // KindUnit cell stamps (row-major), same rule as occ
 }
 
 // NewGame constructs the initial world deterministically from seed.
@@ -116,6 +136,12 @@ func NewGame(seed int64) *World {
 		},
 		pos:       make([]contract.Vec2, 0, 1024),
 		zombieIDs: make([]int64, 0, 1024),
+		zombieHP:  make([]int32, 0, 1024),
+		unitPos:   make([]contract.Vec2, 0, InitialUnits),
+		unitHP:    make([]int32, 0, InitialUnits),
+		unitDest:  make([]contract.Vec2, 0, InitialUnits),
+		unitIDs:   make([]int64, 0, InitialUnits),
+		unitOcc:   make([]int32, Width*Height),
 		occ:       make([]int32, Width*Height),
 		entLog:    make([]contract.EntityView, 0, cityW*cityH),
 		rng:       rand.New(rand.NewSource(seed)),
@@ -128,6 +154,7 @@ func NewGame(seed int64) *World {
 	w.dirty = true                      // first Step rebuilds the flow field from the city.
 	w.placeCityCluster()
 	w.buildEntities()
+	w.placeInitialUnits() // Story 5: the finite starting army, adjacent to the city.
 	return w
 }
 
@@ -170,6 +197,9 @@ func (w *World) buildEntities() {
 func (w *World) addZombie(x, y int) {
 	w.pos = append(w.pos, contract.Vec2{X: int32(x), Y: int32(y)})
 	w.occ[y*Width+x]++
+	// Story 5: zombies have HP; auto-defend damage accumulates in the
+	// parallel zombieHP slice and a zombie at <= 0 dies via killZombie.
+	w.zombieHP = append(w.zombieHP, ZombieHP)
 	// aliveZombies counts live zombies: every spawn adds one (waves and
 	// test hooks alike); killZombie removes one.
 	w.waves.aliveZombies++
@@ -299,6 +329,11 @@ func (w *World) moveZombies() {
 		return
 	}
 	for i := range w.pos {
+		if i < len(w.zombieTarget) && w.zombieTarget[i] >= 0 {
+			// Aggroed zombies hunt their target unit (chase phase); they do
+			// not march on the city while a unit is in aggro range.
+			continue
+		}
 		o := w.pos[i]
 		oi := int(o.Y)*Width + int(o.X)
 		w.occ[oi]--
@@ -319,10 +354,12 @@ func (w *World) moveZombies() {
 }
 
 // Step advances the simulation exactly one tick and returns the resulting
-// snapshot. Order within a tick: freeze check -> commands (walls) ->
-// flow-field rebuild when dirty -> wave spawns -> zombie movement -> city
-// siege damage -> snapshot publish. Commands other than CmdBuild are
-// ignored in Story 4 (units/towers arrive in Stories 5-6).
+// snapshot. Order within a tick: freeze check -> commands (walls, group
+// move-to) -> flow-field rebuild when dirty -> wave spawns -> zombie
+// movement (flow-field march) -> aggro decisions -> aggro chase -> unit
+// movement -> city siege + unit combat -> entity-view sync -> snapshot
+// publish. Commands other than CmdBuild/CmdMoveTo(Entity==0) are ignored
+// (towers arrive in Story 6).
 func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 	// Story 4 game-over freeze: once the city pool hits 0 the simulation
 	// stops — no waves, no movement, no damage. Step keeps returning the
@@ -339,8 +376,12 @@ func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 	w.cells = w.cellBufs[p]
 
 	for _, c := range cmds {
-		if c.Type == contract.CmdBuild {
+		switch {
+		case c.Type == contract.CmdBuild:
 			w.placeWall(int(c.Target.X), int(c.Target.Y))
+		case c.Type == contract.CmdMoveTo && c.Entity == 0:
+			// Story 5 group command: every unit receives the destination.
+			w.setUnitDestinations(c.Target)
 		}
 	}
 	if w.dirty {
@@ -357,18 +398,49 @@ func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 	w.entBufs[p] = w.entBufs[p][:len(w.entLog)]
 	copy(w.entBufs[p], w.entLog)
 	w.entities = w.entBufs[p]
+	// Story 5 phases: aggro decisions are computed FIRST (tick-start state,
+	// decide-vs-act separation); the flow march then skips aggroed zombies
+	// (they hunt units, they do not march on the city), and the chase, unit
+	// movement and combat phases follow in index order.
+	w.aggroPhase()
 	w.moveZombies()
+	w.chaseAggroedZombies()
+	w.moveUnits()
 	w.applyCitySiege()
-	for i := range w.pos {
-		w.entities[cityW*cityH+i].Pos = w.pos[i]
-	}
+	w.applyUnitCombat()
+	w.syncEntityViews()
 	return w.snapshot()
+}
+
+// syncEntityViews refreshes the live positions/HP of moving entities in the
+// append-only entity log (the source of truth the ping-pong buffers are
+// published projections of). Log order is city cells, then units, then
+// zombies (construction order), so a single pass with per-kind cursors
+// maps log entries onto the parallel state slices. Zero allocations.
+func (w *World) syncEntityViews() {
+	ui, zi := 0, 0
+	for j := range w.entLog {
+		switch w.entLog[j].Kind {
+		case contract.KindUnit:
+			if ui < len(w.unitPos) {
+				w.entLog[j].Pos = w.unitPos[ui]
+				w.entLog[j].HP = w.unitHP[ui]
+				ui++
+			}
+		case contract.KindZombie:
+			if zi < len(w.pos) {
+				w.entLog[j].Pos = w.pos[zi]
+				zi++
+			}
+		}
+	}
 }
 
 // snapshot assembles the WorldSnapshot for the current tick. Score is the
 // number of waves survived: waves fired so far (Story 8 will define the
 // full formula; Story 4 just tracks waves). Kills is the zombie-death
-// counter — always 0 until Story 5+ makes zombies killable (hook: killZombie).
+// counter, incremented by killZombie (combat.go) when Story 5+ combat
+// kills zombies.
 func (w *World) snapshot() contract.WorldSnapshot {
 	return contract.WorldSnapshot{
 		Tick:         w.tick,
@@ -389,3 +461,25 @@ func (w *World) snapshot() contract.WorldSnapshot {
 // DisableWaves stops the wave clock permanently (test hook: combat-rate
 // tests need a closed world where only injected zombies deal damage).
 func (w *World) DisableWaves() { w.waves.nextWaveTick = math.MaxInt64 }
+
+// DisableUnits removes the player units permanently (test hook: Story 4
+// semantics tests — exact siege damage rates, "Kills stays 0" — need a
+// world where nothing kills zombies). Mirrors DisableWaves; not used by
+// the simulation itself.
+func (w *World) DisableUnits() {
+	for i := range w.unitPos {
+		w.stampUnitCell(int(w.unitPos[i].X), int(w.unitPos[i].Y), -1)
+	}
+	w.unitPos = w.unitPos[:0]
+	w.unitHP = w.unitHP[:0]
+	w.unitDest = w.unitDest[:0]
+	w.unitIDs = w.unitIDs[:0]
+	// Tombstone the unit entity views from the append-only log.
+	for j := 0; j < len(w.entLog); {
+		if w.entLog[j].Kind == contract.KindUnit {
+			w.entLog = append(w.entLog[:j], w.entLog[j+1:]...)
+			continue
+		}
+		j++
+	}
+}

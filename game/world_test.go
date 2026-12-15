@@ -67,8 +67,8 @@ func TestWorld(t *testing.T) {
 					t.Errorf("cells with KindCity = %d, want %d", cityCells, want)
 				}
 				// One EntityView per city-cluster cell (documented choice).
-				if len(snap.Entities) != want {
-					t.Errorf("len(Entities) = %d, want %d", len(snap.Entities), want)
+				if len(snap.Entities) != want+InitialUnits { // Story 5: city cells + finite starting army
+					t.Errorf("len(Entities) = %d, want %d", len(snap.Entities), want+InitialUnits)
 				}
 			},
 		},

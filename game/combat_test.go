@@ -66,7 +66,13 @@ func TestCitySiegeDamage(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			w := NewGame(42)
+			// Story 5 changes the world under Story 4's exact-rate
+			// assertions: player units auto-defend and KILL besiegers,
+			// so the siege rate is no longer constant. These tests pin
+			// Story 4 semantics, so they run in a unit-free world
+			// (test hook, mirrors DisableWaves).
+			w := newTestWorld(42)
+			w.DisableUnits()
 			w.DisableWaves()
 			addZombiesAt(w, besiegerCells(tc.numZombies))
 
@@ -206,15 +212,18 @@ func TestKillZombieHook(t *testing.T) {
 	if w.kills != 1 {
 		t.Errorf("kills = %d after killZombie, want 1", w.kills)
 	}
-	if len(w.pos) != 2 || len(w.zombieIDs) != 2 || len(w.entLog) != cityW*cityH+2 {
+	if len(w.pos) != 2 || len(w.zombieIDs) != 2 || len(w.entLog) != cityW*cityH+InitialUnits+2 {
 		t.Errorf("after kill: len(pos)=%d len(zombieIDs)=%d len(entLog)=%d, want 2/2/%d",
-			len(w.pos), len(w.zombieIDs), len(w.entLog), cityW*cityH+2)
+			len(w.pos), len(w.zombieIDs), len(w.entLog), cityW*cityH+InitialUnits+2)
 	}
 	if w.occ[int(besiegerCells(1)[0].Y)*Width+int(besiegerCells(1)[0].X)] != 0 {
 		t.Error("occupancy not cleared for the killed zombie's cell")
 	}
-	// And in normal play (no killZombie calls) Kills stays 0.
-	w2 := NewGame(5)
+	// And in normal play (no killZombie calls) Kills stays 0 — with
+	// units disabled, so Story 4 semantics are pinned (Story 5's
+	// auto-defend makes Zombies killable by design).
+	w2 := newTestWorld(5)
+	w2.DisableUnits()
 	for i := 0; i < 250; i++ {
 		if snap := w2.Step(nil); snap.Kills != 0 {
 			t.Fatalf("tick %d: Kills = %d, want 0 (zombies never die in Story 4)", i, snap.Kills)

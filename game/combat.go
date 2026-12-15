@@ -65,11 +65,11 @@ func (w *World) applyCitySiege() {
 }
 
 // killZombie removes the zombie at index i from the world and records the
-// kill. HOOK ONLY IN STORY 4: zombies never die yet, so nothing calls this
-// and Kills stays 0. Story 5+ (player units) and beyond (towers) call it
-// when combat can kill zombies; the counter, the occupancy/stamp cleanup
-// and the entity-log tombstone all live here already so those stories only
-// have to decide WHEN something dies.
+// kill. Story 5 calls it from applyUnitCombat (units.go) when auto-defend
+// damage drops a zombie to 0 HP; Story 6+ (towers) will call it the same
+// way. The counter, the occupancy/stamp cleanup, the parallel zombieHP
+// slice and the entity-log tombstone all live here so new death sources
+// only have to decide WHEN something dies.
 func (w *World) killZombie(i int) {
 	x, y := int(w.pos[i].X), int(w.pos[i].Y)
 	oi := y*Width + x
@@ -92,6 +92,7 @@ func (w *World) killZombie(i int) {
 		}
 	}
 	w.zombieIDs = append(w.zombieIDs[:i], w.zombieIDs[i+1:]...)
+	w.zombieHP = append(w.zombieHP[:i], w.zombieHP[i+1:]...)
 	w.waves.aliveZombies--
 	w.kills++
 }

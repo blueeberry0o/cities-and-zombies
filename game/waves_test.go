@@ -68,7 +68,8 @@ func TestWaveCurve(t *testing.T) {
 			for n := int64(1); n <= tc.n; n++ {
 				cum += int64(1 + int(float64(n)*WaveGrowth+1e-9))
 			}
-			w := NewGame(42)
+			w := newTestWorld(42)
+			w.DisableUnits() // Story 2 wave-curve semantics: waves only, no auto-defend.
 			var snap contract.WorldSnapshot
 			// Wave N lands exactly at tick WaveInterval*N. Story 4: once the
 			// city pool hits 0 the sim freezes (no waves fire), so the loop
@@ -114,7 +115,7 @@ func TestWaveCurve(t *testing.T) {
 			// may sit inland).
 			if wavesFired >= 1 && wavesFired == tc.n && !snap.GameOver {
 				newFrom := int(cum) - WaveCount(wavesFired)
-				for idx := cityW*cityH + newFrom; idx < cityW*cityH+int(cum); idx++ {
+				for idx := zombieEntityOffset() + newFrom; idx < zombieEntityOffset()+int(cum); idx++ {
 					p := snap.Entities[idx].Pos
 					if !nearBorder(int(p.X), int(p.Y)) {
 						t.Errorf("after wave %d: new spawn far from border cell (%d,%d)", wavesFired, p.X, p.Y)
@@ -142,7 +143,8 @@ func TestWaveCountFormula(t *testing.T) {
 //   - every spawned zombie sits on a grid border cell,
 //   - the snapshot Wave/AliveZombies fields track the waves.
 func TestWaveTimingAndPlacement(t *testing.T) {
-	w := NewGame(7)
+	w := newTestWorld(7)
+	w.DisableUnits() // Story 2 wave-timing semantics: waves only, no auto-defend.
 	const totalTicks = int64(350)
 	var prevZombies, prevWave int64
 	for i := int64(1); i <= totalTicks; i++ {
@@ -174,7 +176,7 @@ func TestWaveTimingAndPlacement(t *testing.T) {
 		// one inside). Older waves' zombies have converged on the city by
 		// now, so scan only the new entity slice.
 		if i%WaveInterval == 0 && !snap.GameOver {
-			for idx := cityW*cityH + int(prevZombies); idx < cityW*cityH+int(e); idx++ {
+			for idx := zombieEntityOffset() + int(prevZombies); idx < zombieEntityOffset()+int(e); idx++ {
 				p := snap.Entities[idx].Pos
 				if !nearBorder(int(p.X), int(p.Y)) {
 					t.Fatalf("tick %d: new spawn far from border cell (%d,%d)", i, p.X, p.Y)

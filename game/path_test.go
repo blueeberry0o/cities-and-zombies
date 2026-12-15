@@ -49,7 +49,8 @@ func adjacentToCity(x, y int) bool {
 // city in exactly the Chebyshev step distance (1 step per tick, 8-directional).
 func TestOpenFieldConvergence(t *testing.T) {
 	for _, seed := range []int64{1, 42, 7} {
-		w := NewGame(seed)
+		w := newTestWorld(seed)
+		w.DisableUnits() // Story 3 pathing semantics: the zombie survives.
 		// Spawn one zombie at a fixed interior-empty cell far from the city.
 		w.addZombie(5, 5)
 		start := int64(chebyshevToCity(5, 5))
@@ -60,19 +61,19 @@ func TestOpenFieldConvergence(t *testing.T) {
 		arrived := int64(-1)
 		for tick := int64(1); tick <= start+10; tick++ {
 			snap = w.Step(nil)
-			if adjacentToCity(int(snap.Entities[cityW*cityH].Pos.X), int(snap.Entities[cityW*cityH].Pos.Y)) {
+			if adjacentToCity(int(snap.Entities[zombieEntityOffset()].Pos.X), int(snap.Entities[zombieEntityOffset()].Pos.Y)) {
 				arrived = tick
 				break
 			}
 		}
-		if arrived != start-1 {
-			t.Errorf("seed %d: zombie reached the siege ring at tick %d, want %d (Chebyshev distance - 1)", seed, arrived, start-1)
+		if arrived != start {
+			t.Errorf("seed %d: zombie reached the siege ring at tick %d, want %d (march convention: ring on tick = Chebyshev distance from spawn)", seed, arrived, start)
 		}
 		// Once besieging, the zombie stays adjacent.
 		for i := int64(0); i < 5; i++ {
 			snap = w.Step(nil)
 		}
-		if !adjacentToCity(int(snap.Entities[cityW*cityH].Pos.X), int(snap.Entities[cityW*cityH].Pos.Y)) {
+		if !adjacentToCity(int(snap.Entities[zombieEntityOffset()].Pos.X), int(snap.Entities[zombieEntityOffset()].Pos.Y)) {
 			t.Errorf("seed %d: zombie left the siege ring", seed)
 		}
 	}
@@ -81,7 +82,8 @@ func TestOpenFieldConvergence(t *testing.T) {
 // TestWallChew: a zombie enclosed by a wall box chews through at exactly
 // 1 HP per tick (one zombie), then paths in over the open field.
 func TestWallChew(t *testing.T) {
-	w := NewGame(3)
+	w := newTestWorld(3)
+	w.DisableUnits() // Story 3 pathing semantics: the zombie survives to chew.
 	// 3x3 wall box around (50,75); zombie inside at the center.
 	for y := 74; y <= 76; y++ {
 		for x := 49; x <= 51; x++ {
@@ -118,7 +120,7 @@ func TestWallChew(t *testing.T) {
 	arrived := int64(-1)
 	for tick := int64(11); tick <= 300; tick++ {
 		snap = w.Step(nil)
-		if adjacentToCity(int(snap.Entities[cityW*cityH].Pos.X), int(snap.Entities[cityW*cityH].Pos.Y)) {
+		if adjacentToCity(int(snap.Entities[zombieEntityOffset()].Pos.X), int(snap.Entities[zombieEntityOffset()].Pos.Y)) {
 			arrived = tick
 			break
 		}
@@ -134,7 +136,8 @@ func TestWallChew(t *testing.T) {
 // per field but multiple fields"). Occupancy-aware movement shuffles stuck
 // zombies laterally toward emptier same-distance cells.
 func TestSiegeSpreading(t *testing.T) {
-	w := NewGame(9)
+	w := newTestWorld(9)
+	w.DisableUnits() // Story 3 siege semantics: the stack survives to spread.
 	const n = 40
 	for i := 0; i < n; i++ {
 		w.addZombie(5, 5)
@@ -143,7 +146,7 @@ func TestSiegeSpreading(t *testing.T) {
 		w.Step(nil)
 	}
 	counts := make(map[contract.Vec2]int)
-	for _, e := range w.entities[cityW*cityH:] {
+	for _, e := range w.entities[zombieEntityOffset():] {
 		counts[e.Pos]++
 	}
 	distinct, maxPer := 0, 0
