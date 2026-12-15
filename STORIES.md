@@ -112,10 +112,10 @@
 **So that** there are stakes
 
 **Acceptance criteria:**
-- [ ] Adjacent zombies deal damage per tick to city HP
-- [ ] City HP is visible (color shift or HUD line)
-- [ ] Game over when all city HP = 0; score displayed (waves survived, kills)
-- [ ] Restart on keypress
+- [x] Adjacent zombies deal damage per tick to city HP — 1 per besieger per tick, pool clamped at 0, GameOver latches + freezes
+- [ ] City HP is visible (color shift or HUD line) — HUD line is the CLIENT half (in progress)
+- [ ] Game over when all city HP = 0; score displayed (waves survived, kills) — sim latches GameOver; display is CLIENT half
+- [ ] Restart on keypress — CLIENT half (in progress)
 
 **Dependencies:** Story 3
 **Expansion boundary:** no player units, no towers, no walls yet — only city damage
@@ -123,10 +123,10 @@
 **Owner:** [SIM] + [CLIENT] (split: sim owns damage logic, client owns HUD/game-over screen)
 
 ### Tasks
-- [ ] [SIM] Combat resolution (adjacent damage, city HP, death check)
-- [ ] [SIM] Score tracking (waves survived, kill count)
-- [ ] [CLIENT] HUD line (HP, score, wave number)
-- [ ] [CLIENT] Game-over screen + restart
+- [x] [SIM] Combat resolution (adjacent damage, city HP, death check)
+- [x] [SIM] Score tracking (waves survived, kill count) — Score=waves survived; Kills hook exists, stays 0 until Story 5+
+- [ ] [CLIENT] HUD line (HP, score, wave number) — in progress
+- [ ] [CLIENT] Game-over screen + restart — in progress
 - [ ] [OVERVIEW] Playtest: "do I feel stakes? Do I want to play again?"
 
 ---
