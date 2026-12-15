@@ -127,7 +127,7 @@
 - [x] [SIM] Score tracking (waves survived, kill count) — Score=waves survived; Kills hook exists, stays 0 until Story 5+
 - [x] [CLIENT] HUD line (HP, score, wave number) — merged a5ff7fd
 - [x] [CLIENT] Game-over screen + restart — merged a5ff7fd
-- [ ] [OVERVIEW] Playtest: "do I feel stakes? Do I want to play again?"
+- [x] [OVERVIEW] Playtest: "do I feel stakes? Do I want to play again?" — CONFIRMED 2026-12-15 (user: "nice to watch how the city falls, functional it worked like a charm"; proceed to Story 5)
 
 ---
 
