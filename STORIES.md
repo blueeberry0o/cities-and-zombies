@@ -72,7 +72,7 @@
 - [x] [SIM] Table-driven test for wave curve
 - [x] [CLIENT] Render green cells for zombies
 - [x] [CLIENT] Status line (tick | wave | alive) so wave pressure is felt on small terminals — overviewer addition 2026-12-15: clip window shows grid center, zombie spawns live on borders, invisible at 80x24; merged 9497bfb, e2e-verified alive 0→2 at tick 100
-- [ ] [OVERVIEW] Playtest: "do I feel pressure?"
+- [x] [OVERVIEW] Playtest: "do I feel pressure?" — CONFIRMED 2026-12-15 after growth tuned 1.2 → 2.0 (game.WaveGrowth): "first starts slow and goes faster and faster"
 
 ---
 
