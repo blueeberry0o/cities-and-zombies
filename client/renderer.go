@@ -35,12 +35,13 @@ type TerminalSize struct {
 //
 // Color modes: when Color is true, cells are distinguished by 256-color
 // SGR foreground codes (unchanged palette): city is blue (38;5;33),
-// zombie is green (38;5;46), empty ground is near-black (38;5;16). When
-// Color is false (see DetectColorEnabled: NO_COLOR, TERM unset/"dumb",
-// or non-TTY stdout), cells are drawn by SHAPE instead of color: city
-// cells are '#', zombie cells are 'z', empty ground is a space. Walls
-// and unknown kinds render as a space in no-color mode (neutral,
-// consistent with the color mode's neutral fallback for unknown kinds).
+// zombie is green (38;5;46), unit is cyan (38;5;51), empty ground is
+// near-black (38;5;16). When Color is false (see DetectColorEnabled:
+// NO_COLOR, TERM unset/"dumb", or non-TTY stdout), cells are drawn by
+// SHAPE instead of color: city cells are '#', zombie cells are 'z',
+// unit cells are '+', empty ground is a space. Walls and unknown kinds
+// render as a space in no-color mode (neutral, consistent with the color
+// mode's neutral fallback for unknown kinds).
 // Frame structure (hide cursor, clear, draw, reset) is identical in both
 // modes. After the grid, every frame carries a plain-text STATUS LINE
 // ("tick %d | wave %d | alive %d | city H/M | score S") so wave pressure
@@ -49,7 +50,18 @@ type TerminalSize struct {
 // deliberately UNCOLORED in both modes: the frame's trailing reset makes it
 // plain in color mode and stays free of SGR in no-color mode, and it is
 // extra output below the grid, never part of it (1 cell = 1 char holds for
-// the grid).
+// the grid). When MoveMode is on, a short hint ("move-to: arrows/WASD move
+// | enter send | esc cancel") trails the status line — also plain text,
+// also extra output, never part of the grid.
+//
+// Move-to cursor (Story 5): Cursor is the client-side cursor position in
+// GRID coordinates (it lives in the client package only — the simulation
+// never sees it; confirming it builds a contract.CmdMoveTo command in
+// cmd/client). When Cursor is non-nil, the cell at that grid position is
+// drawn as '+' with SGR reverse video on top of whatever the simulation
+// put there (1 cell still = 1 char; the overlay never changes frame
+// geometry). The cursor is clamped to the grid while drawing, so a stale
+// or out-of-range value can never panic the renderer.
 //
 // Game-over screen: when snapshot.GameOver is true, two extra plain-text
 // lines trail the status line — a "GAME OVER" banner with the run's
@@ -75,6 +87,15 @@ type ANSI struct {
 	Color bool
 	// Size is the drawable terminal area in cells; zero means "unknown".
 	Size TerminalSize
+	// Cursor is the client-side move-to cursor in GRID coordinates, or nil
+	// when move-to mode is off (Story 5). It is presentation state owned by
+	// the client package only; the simulation never sees it. cmd/client builds
+	// a contract.CmdMoveTo group command when the user confirms the cursor.
+	Cursor *contract.Vec2
+	// MoveMode mirrors "move-to mode is active" for the status hint line:
+	// true while the user is placing a move-to destination. Purely a display
+	// flag — no simulation state exists for it.
+	MoveMode bool
 	// buf is the per-frame scratch buffer; frames are composed in it and
 	// written to w in a single Write (one syscall per frame, DESIGN.md §4).
 	buf bytes.Buffer
@@ -96,6 +117,7 @@ const (
 	colEmpty  = "\x1b[38;5;16m"  // near-black: empty ground
 	colCity   = "\x1b[38;5;33m"  // blue: city cells
 	colZombie = "\x1b[38;5;46m"  // green: zombie cells (DESIGN.md: green = zombie)
+	colUnit   = "\x1b[38;5;51m"  // cyan: player unit cells (Story 5)
 	colWall   = "\x1b[38;5;245m" // grey: walls (present-day placeholder)
 )
 
@@ -106,6 +128,8 @@ func cellColor(c contract.CellState) string {
 		return colCity
 	case c.Kind == contract.KindZombie:
 		return colZombie
+	case c.Kind == contract.KindUnit:
+		return colUnit
 	case c.Kind == contract.KindWall:
 		return colWall
 	default:
@@ -114,16 +138,19 @@ func cellColor(c contract.CellState) string {
 }
 
 // cellGlyph returns the monochrome shape for a grid cell: '#' for city
-// cells, 'z' for zombie cells, a space for empty ground, walls, and
-// unknown kinds. In no-color mode cells are visible by SHAPE, not color;
-// 'z' is distinct from '#' (city) and ' ' (empty), keeping 1 cell = 1
-// character.
+// cells, 'z' for zombie cells, '+' for player unit cells (Story 5), a
+// space for empty ground, walls, and unknown kinds. In no-color mode
+// cells are visible by SHAPE, not color; '+' is distinct from '#' (city),
+// 'z' (zombie) and ' ' (empty), keeping 1 cell = 1 character.
 func cellGlyph(c contract.CellState) byte {
 	if c.IsCity || c.Kind == contract.KindCity {
 		return '#'
 	}
-	if c.Kind == contract.KindZombie {
+	switch c.Kind {
+	case contract.KindZombie:
 		return 'z'
+	case contract.KindUnit:
+		return '+'
 	}
 	return ' '
 }
@@ -162,9 +189,23 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 		cur := ""
 		for x := int32(0); x < w; x++ {
 			cell := snapshot.Cells[rowStart+origX+x]
+			if a.Cursor != nil &&
+				x+origX == a.Cursor.X && y+origY == a.Cursor.Y {
+				// Move-to cursor overlay: '+' under SGR reverse video,
+				// drawn on top of whatever the simulation put in the cell.
+				// Still exactly one character: 1 cell = 1 char holds. A
+				// cursor outside the grid simply never matches (safe).
+				b.WriteString("\x1b[7m")
+				b.WriteByte('+')
+				b.WriteString("\x1b[0m")
+				// The overlay's trailing reset leaves no active color: record
+				// this cell's color so the run-length state stays exact.
+				cur = cellColor(cell)
+				continue
+			}
 			if a.Color {
 				// Color mode: one space per cell, SGR code only at
-				// color-change boundaries (run-length, unchanged).
+				// color-change boundaries (run-length).
 				sgr := cellColor(cell)
 				if sgr != cur {
 					b.WriteString(sgr)
@@ -189,6 +230,11 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	fmt.Fprintf(b, "tick %d | wave %d | alive %d | city %d/%d | score %d",
 		snapshot.Tick, snapshot.Wave, snapshot.AliveZombies,
 		snapshot.CityHP, snapshot.CityMaxHP, snapshot.Score)
+	if a.MoveMode {
+		// Move-to mode hint (Story 5): plain text, extra output below the
+		// grid — never part of it.
+		b.WriteString("\nmove-to: arrows/WASD move | enter send | esc cancel")
+	}
 
 	// Game-over screen (Story 4): plain-text banner trailing the status
 	// line, same uncolored treatment. The frozen world stays visible above

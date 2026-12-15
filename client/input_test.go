@@ -1,0 +1,335 @@
+package client
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"citiesandzombies/contract"
+)
+
+// TestInputFeedTable is the Story 5 hotkey table test: a pure key→effect
+// mapping (client.InputState.Feed), headless by construction. Each case
+// starts from a fresh state machine on a 10x5 grid, feeds one raw chunk,
+// and asserts the resulting mode, cursor, commands, and restart flag.
+func TestInputFeedTable(t *testing.T) {
+	const (
+		W, H = 10, 5
+		esc  = byte(0x1b)
+	)
+	type want struct {
+		mode    inputMode
+		cursor  contract.Vec2
+		cmds    []contract.Command
+		restart bool
+	}
+	cases := []struct {
+		name     string
+		gameOver bool
+		chunk    string
+		want     want
+	}{
+		// --- normal mode ---
+		{"normal: printable key ignored during play", false, "x", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
+		{"normal: enter ignored during play", false, "\r", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
+		{"normal: control byte ignored", false, "\x01", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
+		{"normal: m enters move-to mode", false, "m", want{modeMoveTo, contract.Vec2{X: 5, Y: 2}, nil, false}},
+		{"normal: game over, printable restarts", true, "x", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, true}},
+		{"normal: game over, enter (LF) restarts", true, "\n", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, true}},
+		{"normal: game over, esc does not restart", true, "\x1b", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
+		{"normal: game over, arrow does not restart", true, "\x1b[A", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
+		// --- move-to mode: cursor movement ---
+		{"move: WASD moves cursor", false, "mwa", want{modeMoveTo, contract.Vec2{X: 4, Y: 1}, nil, false}},
+		{"move: arrows move cursor", false, "m" + "\x1b" + "[A" + "\x1b" + "[B" + "\x1b" + "[C" + "\x1b" + "[D",
+			want{modeMoveTo, contract.Vec2{X: 5, Y: 2}, nil, false}}, // up, down, right, left: net zero
+		{"move: cursor clamps at bounds", false, "m" + "aaaaaaaaaaaaaaaaaaaa", want{modeMoveTo, contract.Vec2{X: 0, Y: 2}, nil, false}},
+		// --- move-to mode: confirm / cancel ---
+		{"move: enter confirms group move-to", false, "mw\r", want{modeMoveTo, contract.Vec2{X: 5, Y: 1},
+			[]contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 1}}}, false}},
+		{"move: enter keeps mode (repeat commands)", false, "m\r\r", want{modeMoveTo, contract.Vec2{X: 5, Y: 2},
+			[]contract.Command{
+				{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}},
+				{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}},
+			}, false}},
+		{"move: esc cancels (next byte completes the lone-ESC decision)", false, "mw\x1bx", want{modeNormal, contract.Vec2{X: 5, Y: 1}, nil, false}},
+		{"move: unknown bytes ignored", false, "mqz\x01\r", want{modeMoveTo, contract.Vec2{X: 5, Y: 2},
+			[]contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}}}, false}},
+		{"move: m is inert inside move mode", false, "mm", want{modeMoveTo, contract.Vec2{X: 5, Y: 2}, nil, false}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewInputState(W, H)
+			s.SetGameOver(tc.gameOver)
+			cmds, restart := s.Feed([]byte(tc.chunk))
+			if s.Mode != tc.want.mode {
+				t.Errorf("mode = %v, want %v", s.Mode, tc.want.mode)
+			}
+			if s.Cursor != tc.want.cursor {
+				t.Errorf("cursor = %+v, want %+v", s.Cursor, tc.want.cursor)
+			}
+			if !equalCmds(cmds, tc.want.cmds) {
+				t.Errorf("cmds = %+v, want %+v", cmds, tc.want.cmds)
+			}
+			if restart != tc.want.restart {
+				t.Errorf("restart = %v, want %v", restart, tc.want.restart)
+			}
+		})
+	}
+}
+
+// TestInputFeedChunkedArrow covers the multi-chunk case explicitly: an
+// arrow sequence delivered one byte at a time must not crash and must not
+// emit bogus commands (raw mode delivers sequences atomically; the split
+// case degrades to ignore, which the table asserts is safe).
+func TestInputFeedChunkedArrow(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.Feed([]byte("m"))
+	for _, b := range []byte{0x1b, '[', 'A', 0x1b, '[', 'B'} {
+		cmds, restart := s.Feed([]byte{b})
+		if len(cmds) != 0 || restart {
+			t.Fatalf("chunked arrow byte %#x produced cmds=%+v restart=%v", b, cmds, restart)
+		}
+	}
+	// A lone ESC cancels move-to mode once a follow-up byte completes the
+	// escape decision (a lone ESC byte alone only arms the pending state).
+	s.Feed([]byte{0x1b})
+	if s.Mode != modeMoveTo {
+		t.Errorf("lone ESC byte alone must not cancel yet, mode = %v", s.Mode)
+	}
+	s.Feed([]byte{'x'})
+	if s.Mode != modeNormal {
+		t.Errorf("ESC + follow-up byte should cancel move-to mode, mode = %v", s.Mode)
+	}
+}
+
+func equalCmds(a, b []contract.Command) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// snapshotWithUnits builds a synthetic snapshot: w*h empty ground, a
+// filled city block at (cX, cY, cW, cH), plus unit cells at the given
+// grid positions with Kind == contract.KindUnit. Fixture data, not
+// simulation logic.
+func snapshotWithUnits(w, h int32, cX, cY, cW, cH int32, units []contract.Vec2) contract.WorldSnapshot {
+	s := snapshot(w, h, cX, cY, cW, cH)
+	for _, u := range units {
+		s.Cells[u.Y*w+u.X] = contract.CellState{Kind: contract.KindUnit}
+	}
+	return s
+}
+
+// TestANSIUnitCellsAreCyan: in color mode, the unit cyan SGR is emitted
+// for unit cells only. Fixture: 10x5 grid, no city, one contiguous
+// 4-cell unit row on row 2 → exactly one cyan run, no zombie green.
+func TestANSIUnitCellsAreCyan(t *testing.T) {
+	var out bytes.Buffer
+	r := newColorRenderer(&out) // forced color mode; Size unknown -> full grid
+	s := snapshotWithUnits(10, 5, 0, 0, 0, 0, []contract.Vec2{
+		{X: 2, Y: 2}, {X: 3, Y: 2}, {X: 4, Y: 2}, {X: 5, Y: 2},
+	})
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if n := countRuns(frame, colUnit); n != 1 {
+		t.Errorf("unit cyan emitted %d times, want 1 (one run for the unit row)", n)
+	}
+	if n := countRuns(frame, colZombie); n != 0 {
+		t.Errorf("zombie green emitted %d times for a unit-only grid, want 0", n)
+	}
+	if n := countNonEscapedCells(frame); n != 50 {
+		t.Errorf("cell glyphs = %d, want 50", n)
+	}
+}
+
+// countRuns counts non-overlapping occurrences of s in frame.
+func countRuns(frame, s string) int {
+	return bytes.Count([]byte(frame), []byte(s))
+}
+
+// TestANSIColorModesUnitGlyphDistinct: the unit color must be its own
+// 256-color SGR sequence, distinct from city blue, zombie green, and
+// empty near-black.
+func TestANSIColorModesUnitGlyphDistinct(t *testing.T) {
+	cols := []string{colUnit, colCity, colZombie, colEmpty}
+	for i := range cols {
+		for j := i + 1; j < len(cols); j++ {
+			if cols[i] == cols[j] {
+				t.Errorf("colors not distinct: %q == %q", cols[i], cols[j])
+			}
+		}
+	}
+	if colUnit != "\x1b[38;5;51m" {
+		t.Errorf("colUnit = %q, want cyan 38;5;51", colUnit)
+	}
+}
+
+// TestNoColorModeUnitsAreGlyphPlus: in no-color mode the unit is visible
+// by SHAPE: exactly one '+' glyph per unit cell, and every other grid
+// cell is a space, '#' (city), or 'z' (zombie).
+func TestNoColorModeUnitsAreGlyphPlus(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := NewANSI(&out) // detection must see NO_COLOR -> no-color mode
+	if r.Color {
+		t.Fatal("NewANSI must detect no-color when NO_COLOR is set")
+	}
+	units := []contract.Vec2{{X: 0, Y: 0}, {X: 9, Y: 4}, {X: 1, Y: 4}, {X: 2, Y: 0}}
+	zombies := []contract.Vec2{{X: 7, Y: 0}, {X: 7, Y: 1}} // clear of the city block (x 3..5)
+	s := snapshotWithUnits(10, 5, 3, 1, 3, 2, units)
+	// No cursor overlay in this fixture: '#'/'z'/'+' counts are exact.
+	for _, z := range zombies {
+		s.Cells[z.Y*10+z.X] = contract.CellState{Kind: contract.KindZombie}
+	}
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if countRuns(frame, "\x1b[") != 0 && hasSGR(frame) {
+		t.Error("no-color frame must not contain SGR color codes")
+	}
+	if n := countRuns(frame, "+"); n != len(units) {
+		t.Errorf("'+' glyphs = %d, want %d", n, len(units))
+	}
+	if n := countRuns(frame, "z"); n != len(zombies) {
+		t.Errorf("'z' glyphs = %d, want %d", n, len(zombies))
+	}
+	if n := countRuns(frame, "#"); n != 3*2 {
+		t.Errorf("'#' glyphs = %d, want 6", n)
+	}
+	// Every grid cell accounted for: 50 cells = units '+' + zombies 'z'
+	// + city '#' + spaces (status line is extra output, not a grid row).
+	grid, _ := gridAndStatusLines(frame)
+	if n := countRuns(strings.Join(grid, "\n"), " "); n != 50-len(units)-len(zombies)-6 {
+		t.Errorf("space glyphs = %d, want %d", n, 50-len(units)-len(zombies)-6)
+	}
+}
+
+// hasSGR reports whether frame contains a 256-color SGR foreground code.
+func hasSGR(frame string) bool {
+	return bytes.Contains([]byte(frame), []byte("38;5;"))
+}
+
+// TestUnitGlyphDistinctFromCityZombieEmpty: in no-color mode '+' must be
+// distinct from '#' (city), 'z' (zombie), and ' ' (empty), keeping 1 cell
+// = 1 character and the four states visually separable.
+func TestUnitGlyphDistinctFromCityZombieEmpty(t *testing.T) {
+	unit := cellGlyph(contract.CellState{Kind: contract.KindUnit})
+	zombie := cellGlyph(contract.CellState{Kind: contract.KindZombie})
+	city := cellGlyph(contract.CellState{Kind: contract.KindCity, IsCity: true})
+	empty := cellGlyph(contract.CellState{Kind: contract.KindEmpty})
+	glyphs := []byte{unit, zombie, city, empty}
+	for i := range glyphs {
+		for j := i + 1; j < len(glyphs); j++ {
+			if glyphs[i] == glyphs[j] {
+				t.Errorf("glyphs not distinct: %q == %q", glyphs[i], glyphs[j])
+			}
+		}
+	}
+}
+
+// TestUnknownKindNotRenderedAsUnitSafety: an out-of-vocabulary Kind
+// renders as a space (never as '+'), in no-color mode.
+func TestUnknownKindNotRenderedAsUnitSafety(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := NewANSI(&out)
+	s := snapshot(10, 5, 0, 0, 1, 1)
+	s.Cells[0] = contract.CellState{Kind: contract.Kind(200), IsCity: false}
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if n := countRuns(out.String(), "+"); n != 0 {
+		t.Errorf("unknown kind rendered as '+' %d times, want 0", n)
+	}
+	if n := countNonEscapedCells(out.String()); n != 50 {
+		t.Errorf("cell glyphs = %d, want 50", n)
+	}
+}
+
+// TestCursorOverlayRendersPlusOnCell: with a Cursor set, exactly one
+// '+' overlay glyph appears in the grid, at the cursor's cell, under
+// SGR reverse video — in both color and no-color modes. The overlay is
+// extra presentation on top of the simulation's cell: 1 cell = 1 char
+// still holds (50 glyphs for a 10x5 grid).
+func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
+	for _, color := range []bool{true, false} {
+		name := map[bool]string{true: "color", false: "no-color"}[color]
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("NO_COLOR", map[bool]string{true: "", false: "1"}[color])
+			var out bytes.Buffer
+			r := NewANSI(&out)
+			r.Color = color
+			cur := contract.Vec2{X: 4, Y: 2}
+			r.Cursor = &cur
+			r.MoveMode = true
+			s := snapshot(10, 5, 3, 1, 3, 2) // 3x2 city block, no units
+			if err := r.Render(s); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			frame := out.String()
+			// The cursor cell is drawn '+' + reverse video, regardless
+			// of what the simulation put there (here: empty ground).
+			if !bytes.Contains([]byte(frame), []byte("\x1b[7m+\x1b[0m")) {
+				t.Error("frame must contain the reverse-video '+' cursor overlay")
+			}
+			// Grid geometry unchanged: exactly 5 grid rows of 10
+			// glyphs, then the status line, then the move-to hint.
+			lines := strings.Split(stripEscapes(frame), "\n")
+			if len(lines) != 5+2 {
+				t.Fatalf("frame lines = %d, want 7 (5 grid rows + status + hint): %q", len(lines), lines)
+			}
+			grid := lines[:5]
+			if n := countRuns(strings.Join(grid, "\n"), "+"); n != 1 {
+				t.Errorf("grid '+' glyphs = %d, want 1 (the cursor)", n)
+			}
+			wantHint := "move-to: arrows/WASD move | enter send | esc cancel"
+			if lines[5] != wantStatusLine(hudSnapshot{tick: 1}) || lines[6] != wantHint {
+				t.Errorf("status/hint tail = %q, %q", lines[5], lines[6])
+			}
+		})
+	}
+}
+
+// TestCursorOverlayAbsentWhenNil: without a cursor, no reverse-video
+// overlay is emitted and no move-to hint appears (the Story 4 frame
+// structure is unchanged).
+func TestCursorOverlayAbsentWhenNil(t *testing.T) {
+	var out bytes.Buffer
+	r := newColorRenderer(&out)
+	s := snapshot(10, 5, 0, 0, 1, 1)
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if bytes.Contains([]byte(frame), []byte("\x1b[7m")) {
+		t.Error("frame contains reverse video without a cursor")
+	}
+	if bytes.Contains([]byte(frame), []byte("move-to:")) {
+		t.Error("frame contains the move-to hint without move-to mode")
+	}
+}
+
+// TestCursorOutOfBoundsIsSafe: a stale cursor outside the grid never
+// panics and never overlays — every grid cell is still drawn.
+func TestCursorOutOfBoundsIsSafe(t *testing.T) {
+	var out bytes.Buffer
+	r := newColorRenderer(&out)
+	cur := contract.Vec2{X: 500, Y: -3}
+	r.Cursor = &cur
+	s := snapshot(10, 5, 0, 0, 1, 1)
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if n := countNonEscapedCells(out.String()); n != 50 {
+		t.Errorf("cell glyphs = %d, want 50", n)
+	}
+}
