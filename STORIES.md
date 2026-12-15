@@ -57,20 +57,21 @@
 **So that** I feel increasing pressure
 
 **Acceptance criteria:**
-- [ ] Wave N spawns `1 + floor(N * 1.2)` zombies at random edge cells
-- [ ] Wave interval is exactly 100 ticks (10 seconds at 10 tps)
-- [ ] Table-driven test proves the wave curve for N = 1, 10, 50, 100
-- [ ] Zombies are visible as green cells on the grid
+- [x] Wave N spawns `1 + floor(N * 1.2)` zombies at random edge cells — integer-exact formula, table-driven test
+- [x] Wave interval is exactly 100 ticks (10 seconds at 10 tps) — wave N at tick 100*N, tested
+- [x] Table-driven test proves the wave curve for N = 1, 10, 50, 100 (plus 2, 99, 299, 300)
+- [x] Zombies are visible as green cells on the grid — green (38;5;46) in color mode; 'z' glyph in NO_COLOR mode (user terminal strips color)
 
 **Dependencies:** Story 1
 **Expansion boundary:** no movement, no combat, no pathing — zombies just appear
 
-**Owner:** [SIM]
+**Owner:** [SIM] + [CLIENT]
 
 ### Tasks
-- [ ] [SIM] Wave scheduler (tick counter, spawn formula, edge placement)
-- [ ] [SIM] Table-driven test for wave curve
-- [ ] [CLIENT] Render green cells for zombies
+- [x] [SIM] Wave scheduler (tick counter, spawn formula, edge placement)
+- [x] [SIM] Table-driven test for wave curve
+- [x] [CLIENT] Render green cells for zombies
+- [ ] [CLIENT] Status line (tick | wave | alive) so wave pressure is felt on small terminals — overviewer addition 2026-12-15: clip window shows grid center, zombie spawns live on borders, invisible at 80x24
 - [ ] [OVERVIEW] Playtest: "do I feel pressure?"
 
 ---
