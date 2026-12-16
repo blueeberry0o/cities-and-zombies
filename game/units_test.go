@@ -522,3 +522,30 @@ func TestUnitTargetsSpread(t *testing.T) {
 		t.Fatalf("zombies hurt after 1 tick = %d, want 4 distinct targets", hurt)
 	}
 }
+
+// TestUnitTargetsSpreadSameField: a field holding 2 zombies in reach of 3
+// units gets exactly 2 shooters (one per zombie on the field); the third
+// unit stalls (user spec 2026-12-16: "only two units should shoot and the
+// third either stalls or if another zombie is within reach, than that one").
+func TestUnitTargetsSpreadSameField(t *testing.T) {
+	w := NewGame(7)
+	w.DisableWaves()
+	if len(w.unitPos) < 4 {
+		t.Fatalf("test world has %d units, want 4", len(w.unitPos))
+	}
+	// Two zombies stacked on one field, in reach of the unit line.
+	w.addZombie(98, 80)
+	w.addZombie(98, 80)
+	w.Step(nil)
+	hurt := 0
+	for _, hp := range w.zombieHP {
+		if hp == ZombieHP-UnitDamagePerTick {
+			hurt++
+		}
+	}
+	// Exactly the two stacked zombies take damage: two units shot, the rest
+	// stalled (no third target existed in their reach).
+	if hurt != 2 {
+		t.Fatalf("zombies hurt after 1 tick = %d, want 2 (one shooter per zombie)", hurt)
+	}
+}
