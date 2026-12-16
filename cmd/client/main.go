@@ -28,6 +28,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"citiesandzombies/contract"
@@ -67,7 +68,6 @@ func main() {
 	// no-op below and no diff/IO ever runs per tick. A bad path warns and
 	// continues without logging rather than exiting.
 	var tx *client.TxLogger
-	record := func(contract.WorldSnapshot, contract.WorldSnapshot) {}
 	if *debugFlag {
 		name := txLogName(*txlogPath)
 		var err error
@@ -76,7 +76,6 @@ func main() {
 			fmt.Fprintln(os.Stderr, "txlog: open failed:", err, "(continuing without logging)")
 		} else {
 			fmt.Fprintln(os.Stderr, "txlog: writing", name)
-			record = tx.Log
 			defer tx.Close()
 		}
 	}
@@ -87,7 +86,6 @@ func main() {
 
 	w := game.NewGame(seed)
 	input := client.NewInputState(game.Width, game.Height)
-	var prevSnap contract.WorldSnapshot
 	ticker := time.NewTicker(frameInterval)
 	defer ticker.Stop()
 
@@ -100,13 +98,19 @@ func main() {
 		case <-ticker.C:
 			// Poll input every frame: the drain goroutine keeps stdin
 			// non-blocking, so move-to keys are never swallowed.
-			cmds, restart := input.Feed(pollKeys())
+			keys := pollKeys()
+			cmds, restart := input.Feed(keys)
 			snap := w.Step(cmds)
-			// Transaction log (user request 2026-12-16): record the
-			// changes between consecutive snapshots; restarts reset the
-			// baseline so a new run diffs against nothing.
-			record(prevSnap, snap)
-			prevSnap = snap
+			// Transaction log (user request 2026-12-16, minimal format):
+			// one-time header + one input-trace line per input event.
+			// The sim is deterministic given (seed, input), so per-tick
+			// diffs stay out of the file and are reproducible on demand.
+			if tx != nil {
+				tx.Header(seed, snap)
+				if len(keys) > 0 || len(cmds) > 0 || restart {
+					tx.Input(snap.Tick, describeKeys(keys), describeCmds(cmds), restart)
+				}
+			}
 
 			// Mirror the client-side cursor into the renderer (nil =
 			// move-to mode off). The cursor lives in client.InputState,
@@ -134,7 +138,6 @@ func main() {
 			if restart {
 				w = game.NewGame(seed)
 				input.ResetCursor()
-				prevSnap = contract.WorldSnapshot{}
 			}
 		}
 	}
@@ -159,6 +162,46 @@ func findUnitPos(snap contract.WorldSnapshot, id int64) (contract.Vec2, bool) {
 		}
 	}
 	return contract.Vec2{}, false
+}
+
+// describeKeys renders raw input bytes for the log trace: quoted escapes
+// when present, "-" when the frame had no keys.
+func describeKeys(b []byte) string {
+	if len(b) == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%q", string(b))
+}
+
+// describeCmds renders the commands a frame produced for the log trace:
+// "name(x,y)" joined by spaces, "-" when none.
+func describeCmds(cmds []contract.Command) string {
+	if len(cmds) == 0 {
+		return "-"
+	}
+	parts := make([]string, 0, len(cmds))
+	for _, c := range cmds {
+		parts = append(parts, fmt.Sprintf("%s(%d,%d)", commandName(c.Type), c.Target.X, c.Target.Y))
+	}
+	return strings.Join(parts, " ")
+}
+
+// commandName maps a CommandType to its log vocabulary.
+func commandName(t contract.CommandType) string {
+	switch t {
+	case contract.CmdMoveTo:
+		return "move-to"
+	case contract.CmdAttackMove:
+		return "attack-move"
+	case contract.CmdAttack:
+		return "attack"
+	case contract.CmdBuild:
+		return "build"
+	case contract.CmdSelect:
+		return "select"
+	default:
+		return fmt.Sprintf("cmd%d", uint8(t))
+	}
 }
 
 // txLogName prefixes the transaction log base name with a
