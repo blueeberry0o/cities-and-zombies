@@ -119,6 +119,7 @@ Legend: **[ASK]** = only the designer can decide · **[ASSUME]** = safe default 
 | 24 | Lateral shuffle fires only when a cell holds >= stackShuffleThreshold (4) zombies as seen pre-decrement: stacks <= 4 persist and read as depth digits on the siege ring; deeper piles still smear (Story 3 spreading preserved for big piles) — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 | 25 | Debug verification line toggled by g: zombie stack-depth histogram over visible cells + the cursor cell's own depth, so stack semantics can be checked against glyphs during playtesting — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 | 26 | Transaction log (client-side, append-only): one change line per tick (spawns/deaths/moves/hp, city HP, wave, over) + one-time baseline header (seed-less grid+city rect) + restart marker; -txlog flag picks the path, "off" disables; screenshots of a tick add info by pointing at its tick line — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
+| 27 | Debug is an application flag (-debug), not an in-game switch: the transaction log and verification line exist only when the flag is set, decided once at startup so debug mode has zero per-tick cost when off; the g' hotkey and its in-game toggle are removed — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 
 ## RTS Consequences (design fallout from the RTS decision)
 
