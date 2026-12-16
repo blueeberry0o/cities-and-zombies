@@ -27,6 +27,8 @@ import (
 	"strconv"
 	"time"
 
+	"citiesandzombies/contract"
+
 	"citiesandzombies/client"
 	"citiesandzombies/game"
 )
@@ -84,6 +86,16 @@ func main() {
 				r.Cursor = nil
 			}
 			r.MoveMode = input.InMoveMode()
+			// Cycle-selection wiring (user request): feed the live unit-ID list
+			// (simulation order) into the input state machine; mirror the selected
+			// unit's position into the renderer for highlight.
+			input.SetUnits(unitIDsInOrder(snap))
+			r.Selected = nil
+			if sel := input.SelectedID(); sel != 0 {
+				if p, ok := findUnitPos(snap, sel); ok {
+					r.Selected = &p
+				}
+			}
 
 			input.SetGameOver(snap.GameOver)
 			if err := r.Render(snap); err != nil {
@@ -98,4 +110,25 @@ func main() {
 			}
 		}
 	}
+}
+
+// unitIDsInOrder returns the live unit entity IDs in simulation order.
+func unitIDsInOrder(snap contract.WorldSnapshot) []int64 {
+	ids := make([]int64, 0, 4)
+	for _, e := range snap.Entities {
+		if e.Kind == contract.KindUnit {
+			ids = append(ids, e.ID)
+		}
+	}
+	return ids
+}
+
+// findUnitPos returns the grid position of unit id, if present.
+func findUnitPos(snap contract.WorldSnapshot, id int64) (contract.Vec2, bool) {
+	for _, e := range snap.Entities {
+		if e.Kind == contract.KindUnit && e.ID == id {
+			return e.Pos, true
+		}
+	}
+	return contract.Vec2{}, false
 }

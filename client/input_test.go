@@ -351,3 +351,91 @@ func TestCursorOutOfBoundsIsSafe(t *testing.T) {
 		t.Errorf("cell glyphs = %d, want 50", n)
 	}
 }
+
+// TestInputCycleSelection: TAB cycles the selected unit through the live
+// unit list (wrap); Enter in move-to mode emits the selected unit's ID as
+// the command Entity (0 = group when nothing is selected); a lone Esc in
+// normal play clears the selection; SetUnits prunes a selection whose unit
+// died. (User request: per-unit move-to.)
+func TestInputCycleSelection(t *testing.T) {
+	st := NewInputState(200, 150)
+	st.SetUnits([]int64{7, 8, 9})
+	// TAB cycles through the live units and wraps.
+	for _, want := range []int64{7, 8, 9, 7} {
+		st.Feed([]byte{'\t'})
+		if st.SelectedID() != want {
+			t.Fatalf("after TAB: selected = %d, want %d", st.SelectedID(), want)
+		}
+	}
+	// Enter in move-to mode carries the selected unit's ID.
+	st.Feed([]byte{'m'})
+	cmds, _ := st.Feed([]byte{'\r'})
+	if len(cmds) != 1 || cmds[0].Entity != 7 {
+		t.Fatalf("move-to command Entity = %v, want 7", cmds)
+	}
+	// A lone Esc resolves on the next byte: first cancels move-to mode
+	// (selection kept), the next lone Esc in normal play clears it.
+	st.Feed([]byte{0x1b})
+	st.Feed([]byte{'w'})
+	if st.SelectedID() != 7 {
+		t.Fatalf("selection cleared by move-mode cancel: got %d, want 7", st.SelectedID())
+	}
+	st.Feed([]byte{0x1b})
+	st.Feed([]byte{'w'})
+	if st.SelectedID() != 0 {
+		t.Fatalf("selection not cleared by Esc in normal play: got %d", st.SelectedID())
+	}
+	// SetUnits prunes a selection whose unit died.
+	st.Feed([]byte{'\t'})
+	if st.SelectedID() != 7 {
+		t.Fatalf("TAB after clear: selected = %d, want 7", st.SelectedID())
+	}
+	st.SetUnits([]int64{8, 9})
+	if st.SelectedID() != 0 {
+		t.Fatalf("SetUnits did not prune dead selection: got %d", st.SelectedID())
+	}
+	// No selection → group command (Entity 0).
+	st.Feed([]byte{'m'})
+	cmds, _ = st.Feed([]byte{'\r'})
+	if len(cmds) != 1 || cmds[0].Entity != 0 {
+		t.Fatalf("group command Entity = %v, want 0", cmds)
+	}
+}
+
+// TestANSISelectedUnitHighlight: the cycle-selected unit renders distinctly
+// — bright yellow in color mode, 'U' glyph in no-color mode — while its
+// fellows keep the normal unit treatment. (User request: per-unit selection.)
+func TestANSISelectedUnitHighlight(t *testing.T) {
+	p := contract.Vec2{X: 2, Y: 2}
+	s := snapshotWithUnits(10, 5, 0, 0, 0, 0, []contract.Vec2{
+		{X: 2, Y: 2}, {X: 3, Y: 2},
+	})
+	var out bytes.Buffer
+	r := newColorRenderer(&out)
+	r.Selected = &p
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if n := countRuns(frame, colUnitSel); n != 1 {
+		t.Errorf("selected yellow emitted %d times, want 1", n)
+	}
+	t.Setenv("NO_COLOR", "1")
+	var out2 bytes.Buffer
+	r2 := NewANSI(&out2)
+	r2.Selected = &p
+	if err := r2.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame2 := out2.String()
+	if n := bytes.Count([]byte(frame2), []byte("U")); n != 1 {
+		t.Errorf("'U' glyphs = %d, want 1 (the selected unit)", n)
+	}
+	gridPart := strings.Split(frame2, "selected unit:")[0]
+	if n := bytes.Count([]byte(gridPart), []byte("+")); n != 1 {
+		t.Errorf("'+' glyphs = %d, want 1 (the unselected unit)", n)
+	}
+	if !strings.Contains(frame2, "selected unit:") {
+		t.Error("selection hint line missing")
+	}
+}

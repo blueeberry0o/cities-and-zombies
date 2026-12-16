@@ -382,6 +382,10 @@ func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 		case c.Type == contract.CmdMoveTo && c.Entity == 0:
 			// Story 5 group command: every unit receives the destination.
 			w.setUnitDestinations(c.Target)
+		case c.Type == contract.CmdMoveTo && c.Entity != 0:
+			// Story 5 per-unit command (user request): only the unit
+			// with this stable ID moves.
+			w.setUnitDestination(c.Entity, c.Target)
 		}
 	}
 	if w.dirty {

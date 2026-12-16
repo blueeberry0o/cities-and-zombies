@@ -92,6 +92,9 @@ type ANSI struct {
 	// the client package only; the simulation never sees it. cmd/client builds
 	// a contract.CmdMoveTo group command when the user confirms the cursor.
 	Cursor *contract.Vec2
+	// Selected is the cycle-selected unit's grid position, or nil when no
+	// unit is selected (TAB cycles; cmd/client mirrors it each frame).
+	Selected *contract.Vec2
 	// MoveMode mirrors "move-to mode is active" for the status hint line:
 	// true while the user is placing a move-to destination. Purely a display
 	// flag — no simulation state exists for it.
@@ -114,11 +117,12 @@ func NewANSI(w io.Writer) *ANSI {
 // kinds render as neutral (colEmpty) and never crash the client
 // (contract.Kind doc).
 const (
-	colEmpty  = "\x1b[38;5;16m"  // near-black: empty ground
-	colCity   = "\x1b[38;5;33m"  // blue: city cells
-	colZombie = "\x1b[38;5;46m"  // green: zombie cells (DESIGN.md: green = zombie)
-	colUnit   = "\x1b[38;5;51m"  // cyan: player unit cells (Story 5)
-	colWall   = "\x1b[38;5;245m" // grey: walls (present-day placeholder)
+	colEmpty   = "\x1b[38;5;16m"  // near-black: empty ground
+	colCity    = "\x1b[38;5;33m"  // blue: city cells
+	colZombie  = "\x1b[38;5;46m"  // green: zombie cells (DESIGN.md: green = zombie)
+	colUnit    = "\x1b[38;5;51m"  // cyan: player unit cells (Story 5)
+	colUnitSel = "\x1b[38;5;226m" // bright yellow: cycle-selected unit cell
+	colWall    = "\x1b[38;5;245m" // grey: walls (present-day placeholder)
 )
 
 // cellColor returns the ANSI foreground sequence for a grid cell.
@@ -189,6 +193,9 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 		cur := ""
 		for x := int32(0); x < w; x++ {
 			cell := snapshot.Cells[rowStart+origX+x]
+			selMatch := a.Selected != nil &&
+				x+origX == a.Selected.X && y+origY == a.Selected.Y &&
+				cell.Kind == contract.KindUnit
 			if a.Cursor != nil &&
 				x+origX == a.Cursor.X && y+origY == a.Cursor.Y {
 				// Move-to cursor overlay: '+' under SGR reverse video,
@@ -207,6 +214,9 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 				// Color mode: one space per cell, SGR code only at
 				// color-change boundaries (run-length).
 				sgr := cellColor(cell)
+				if selMatch {
+					sgr = colUnitSel
+				}
 				if sgr != cur {
 					b.WriteString(sgr)
 					cur = sgr
@@ -214,7 +224,11 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 				b.WriteByte(' ')
 			} else {
 				// No-color mode: shape carries the information.
-				b.WriteByte(cellGlyph(cell))
+				if selMatch {
+					b.WriteByte('U') // selected unit: distinct shape
+				} else {
+					b.WriteByte(cellGlyph(cell))
+				}
 			}
 		}
 		if y < h-1 {
@@ -234,6 +248,11 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 		// Move-to mode hint (Story 5): plain text, extra output below the
 		// grid — never part of it.
 		b.WriteString("\nmove-to: arrows/WASD move | enter send | esc cancel")
+	}
+	if a.Selected != nil {
+		// Selection hint (user request): plain text, extra output below
+		// the grid — never part of it.
+		b.WriteString("\nselected unit: TAB cycle | m+enter move it | Esc clear")
 	}
 
 	// Game-over screen (Story 4): plain-text banner trailing the status

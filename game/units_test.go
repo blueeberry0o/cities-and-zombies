@@ -423,3 +423,49 @@ func TestDeterminismWithUnits(t *testing.T) {
 	}
 	t.Logf("600 ticks: kills=%d alive=%d cityHP=%d gameOver=%v", sa.Kills, sa.AliveZombies, sa.CityHP, sa.GameOver)
 }
+
+// TestSingleUnitMoveTo: contract.CmdMoveTo with a non-zero Entity moves
+// ONLY that unit (user request: per-unit move-to); an unknown Entity ID is
+// ignored; uncommanded units hold their posts.
+func TestSingleUnitMoveTo(t *testing.T) {
+	w := NewGame(11)
+	w.DisableWaves()
+	starts := make([]contract.Vec2, 0, InitialUnits)
+	ids := make([]int64, 0, InitialUnits)
+	for _, e := range unitEntities(w.Step(nil)) {
+		starts = append(starts, e.Pos)
+		ids = append(ids, e.ID)
+	}
+	dst := contract.Vec2{X: 60, Y: 60} // within reach in the test loop
+	cmds := []contract.Command{{Type: contract.CmdMoveTo, Target: dst, Entity: ids[1]}}
+	for i := int64(1); i <= 80; i++ {
+		w.Step(cmds)
+	}
+	ents := unitEntities(w.Step(nil))
+	if len(ents) != len(starts) {
+		t.Fatalf("unit count = %d, want %d", len(ents), len(starts))
+	}
+	if ents[1].Pos != dst {
+		t.Fatalf("selected unit at %+v, want %+v", ents[1].Pos, dst)
+	}
+	for i, e := range ents {
+		if i != 1 && e.Pos != starts[i] {
+			t.Fatalf("unit %d moved without a command: %+v", i, e.Pos)
+		}
+	}
+	// Unknown Entity IDs are ignored: nothing moves.
+	w2 := NewGame(11)
+	w2.DisableWaves()
+	starts2 := make([]contract.Vec2, 0, InitialUnits)
+	for _, e := range unitEntities(w2.Step(nil)) {
+		starts2 = append(starts2, e.Pos)
+	}
+	for i := int64(1); i <= 20; i++ {
+		w2.Step([]contract.Command{{Type: contract.CmdMoveTo, Target: dst, Entity: 999}})
+	}
+	for i, e := range unitEntities(w2.Step(nil)) {
+		if e.Pos != starts2[i] {
+			t.Fatalf("unit %d moved on an unknown Entity ID: %+v", i, e.Pos)
+		}
+	}
+}

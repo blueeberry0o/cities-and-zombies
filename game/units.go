@@ -168,6 +168,19 @@ func (w *World) stampUnitCell(x, y int, d int32) {
 	}
 }
 
+// setUnitDestination implements the single-unit move-to command:
+// contract.CmdMoveTo with Entity = the unit's stable ID moves only that
+// unit (user request: per-unit placement). Unknown IDs (dead units) are
+// ignored; the unit holds its previous destination until the next command.
+func (w *World) setUnitDestination(id int64, dst contract.Vec2) {
+	for i := range w.unitIDs {
+		if w.unitIDs[i] == id {
+			w.unitDest[i] = dst
+			return
+		}
+	}
+}
+
 // setUnitDestinations implements the group move-to command: CmdMoveTo
 // with Entity == 0 gives EVERY unit the destination, overwriting any
 // earlier destination (acceptance criterion 2). Units not commanded keep

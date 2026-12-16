@@ -15,9 +15,11 @@
 //
 // Key map (Story 5):
 //   - 'm'                enter move-to mode (from normal play)
+//   - TAB (0x09)         cycle the selected unit (normal play; wraps)
 //   - arrows / WASD      move the cursor (move-to mode), clamped to the grid
-//   - Enter (CR or LF)   confirm: emit the group CmdMoveTo at the cursor
-//   - Esc (0x1b alone)   cancel move-to mode; also starts an escape
+//   - Enter (CR or LF)   confirm: CmdMoveTo at the cursor; Entity 0 = group,
+//     Entity <id> moves only the cycle-selected unit
+//   - Esc (0x1b alone)   cancel move-to mode; in normal play clear selection; also starts an escape
 //     sequence (arrow keys are ESC [ A/B/C/D). A lone Esc that arrives as
 //     its own chunk cancels; arrow sequences arrive atomically under raw
 //     mode (one stdin read), so no cross-chunk sequence state is needed.
@@ -66,6 +68,11 @@ type InputState struct {
 	// over screen, any printable byte or Enter in NORMAL mode requests a
 	// restart (Story 4 behavior). cmd/client sets it each frame.
 	gameOver bool
+	// units is the live unit-ID list in simulation order; selected is the
+	// cycle-selected unit ID, or 0 for "no selection / group command".
+	// Both are client-side planning state the simulation never sees.
+	units    []int64
+	selected int64
 }
 
 // NewInputState returns an input state machine clamped to a w×h grid, with
@@ -94,6 +101,7 @@ func (s *InputState) ResetCursor() {
 	s.Mode = modeNormal
 	s.Cursor = contract.Vec2{X: s.boundsX / 2, Y: s.boundsY / 2}
 	s.escPending = false
+	s.selected = 0
 }
 
 // SetGameOver mirrors the latest snapshot's GameOver flag into the state
@@ -103,6 +111,51 @@ func (s *InputState) ResetCursor() {
 // feeds in.
 func (s *InputState) SetGameOver(gameOver bool) {
 	s.gameOver = gameOver
+}
+
+// SetUnits mirrors the live unit-ID list (simulation order) into the state
+// machine each frame. A selected unit that left the list (died) clears the
+// selection; the list is copied so callers may reuse their buffer.
+func (s *InputState) SetUnits(ids []int64) {
+	s.units = append(s.units[:0], ids...)
+	if s.selected != 0 && !s.hasUnit(s.selected) {
+		s.selected = 0
+	}
+}
+
+// SelectedID returns the cycle-selected unit ID, or 0 for "no selection"
+// (group command). cmd/client reads it each frame to highlight the unit and
+// tag the move-to command.
+func (s *InputState) SelectedID() int64 { return s.selected }
+
+// hasUnit reports whether id is in the live unit list.
+func (s *InputState) hasUnit(id int64) bool {
+	for _, u := range s.units {
+		if u == id {
+			return true
+		}
+	}
+	return false
+}
+
+// cycleSelection advances the selection through the live unit list (wrap;
+// the TAB hotkey). With no live units the selection stays clear.
+func (s *InputState) cycleSelection() {
+	if len(s.units) == 0 {
+		s.selected = 0
+		return
+	}
+	if s.selected == 0 {
+		s.selected = s.units[0]
+		return
+	}
+	for i, u := range s.units {
+		if u == s.selected {
+			s.selected = s.units[(i+1)%len(s.units)]
+			return
+		}
+	}
+	s.selected = s.units[0]
 }
 
 // Feed consumes a raw input chunk (one stdin read) and returns the commands
@@ -139,6 +192,8 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 			// A real lone Esc: cancel move-to mode.
 			if s.Mode == modeMoveTo {
 				s.Mode = modeNormal
+			} else {
+				s.selected = 0 // lone Esc in normal play clears selection
 			}
 			continue
 		case b == keyEsc:
@@ -159,6 +214,7 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 				cmds = append(cmds, contract.Command{
 					Type:   contract.CmdMoveTo,
 					Target: s.Cursor,
+					Entity: s.selected,
 				})
 			}
 			// Any other byte is ignored while placing a destination.
@@ -168,6 +224,8 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 		switch {
 		case b == 'm':
 			s.Mode = modeMoveTo
+		case b == '\t':
+			s.cycleSelection()
 		case b == keyEnterCR || b == keyEnterLF || b >= 0x20:
 			// Printable byte or Enter: the Story 4 restart signal
 			// on the game-over screen; ignored during play.
