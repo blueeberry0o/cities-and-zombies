@@ -280,3 +280,35 @@ func TestNonWaveTicksAllocationFree(t *testing.T) {
 		t.Fatalf("steady ticks allocate: %v allocs/op, want 0", allocs)
 	}
 }
+
+// TestWaveGrowthOverride: the per-World growth factor (user request
+// 2026-12-16: float argument, default 2.0) drives wave sizes: Wave N spawns
+// 1+floor(N*growth). SetWaveGrowth overrides; <=0 clamps to a tiny positive
+// so waves never vanish.
+func TestWaveGrowthOverride(t *testing.T) {
+	w := NewGame(7)
+	// Default matches the package formula.
+	for n := int64(1); n <= 10; n++ {
+		if w.WaveCount(n) != WaveCount(n) {
+			t.Fatalf("default growth: WaveCount(%d) = %d, want %d", n, w.WaveCount(n), WaveCount(n))
+		}
+	}
+	w.SetWaveGrowth(1.0)
+	for n := int64(1); n <= 10; n++ {
+		want := 1 + int(float64(n)*1.0+1e-9)
+		if got := w.WaveCount(n); got != want {
+			t.Fatalf("growth 1.0: WaveCount(%d) = %d, want %d", n, got, want)
+		}
+	}
+	w.SetWaveGrowth(0.5)
+	for n := int64(1); n <= 6; n++ {
+		want := 1 + int(float64(n)*0.5+1e-9)
+		if got := w.WaveCount(n); got != want {
+			t.Fatalf("growth 0.5: WaveCount(%d) = %d, want %d", n, got, want)
+		}
+	}
+	w.SetWaveGrowth(0)
+	if w.WaveCount(1) < 1 {
+		t.Fatalf("growth 0 clamped away waves: WaveCount(1) = %d", w.WaveCount(1))
+	}
+}

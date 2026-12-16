@@ -20,17 +20,34 @@ package game
 // tick WaveInterval * N, so Wave 1 lands at tick 100.
 const WaveInterval int64 = 100
 
-// WaveGrowth is the single tunable knob for wave size (Story 8 criterion:
+// WaveGrowth is the DEFAULT wave-size growth knob (Story 8 criterion:
 // "difficulty curve is tunable via a single constant"). Wave N spawns
 // 1 + floor(N * WaveGrowth) zombies. Playtest feedback 2026-12-15: growth
-// 1.2 climbed too slowly; user chose 2.0.
+// 1.2 climbed too slowly; user chose 2.0. Per-World override: SetWaveGrowth
+// (user request 2026-12-16: a float argument, default 2.0).
 const WaveGrowth = 2.0
 
-// WaveCount is the number of zombies Wave N spawns: 1 + floor(N * WaveGrowth).
-// The epsilon keeps float representation error from drifting the floor at
-// integral products (e.g. N=50 with growth 1.2).
+// WaveCount is the number of zombies Wave N spawns at the DEFAULT growth:
+// 1 + floor(N * WaveGrowth). The epsilon keeps float representation error
+// from drifting the floor at integral products (e.g. N=50 with growth 1.2).
 func WaveCount(n int64) int {
 	return 1 + int(float64(n)*WaveGrowth+1e-9)
+}
+
+// WaveCount returns the number of zombies Wave N spawns at this World's
+// growth factor: 1 + floor(N * w.waveGrowth).
+func (w *World) WaveCount(n int64) int {
+	return 1 + int(float64(n)*w.waveGrowth+1e-9)
+}
+
+// SetWaveGrowth overrides this World's wave-size growth factor (user request
+// 2026-12-16: float argument, default WaveGrowth = 2.0). Values <= 0 are
+// clamped to a tiny positive so waves never vanish entirely.
+func (w *World) SetWaveGrowth(f float64) {
+	if f <= 0 {
+		f = 1e-9
+	}
+	w.waveGrowth = f
 }
 
 // waveScheduler owns the wave clock and the wave-derived snapshot HUD
@@ -57,7 +74,7 @@ func (s *waveScheduler) fire(tick int64, w *World) bool {
 	// tick == WaveInterval*N for exactly one N per wave; fire one wave per
 	// due tick (waves are strictly 100 ticks apart by construction).
 	s.wave++
-	n := WaveCount(s.wave)
+	n := w.WaveCount(s.wave)
 	for i := 0; i < n; i++ {
 		x, y := w.edgeCell()
 		w.addZombie(x, y)

@@ -64,6 +64,10 @@ const (
 // World holds the simulation state. All mutable state lives in flat,
 // pre-allocated slices; nothing in this package may hold I/O resources.
 type World struct {
+	// waveGrowth is the per-World wave-size growth factor (user request
+	// 2026-12-16: float argument; default WaveGrowth = 2.0; override via
+	// SetWaveGrowth).
+	waveGrowth float64
 	// cellBufs/entBufs are the ping-pong snapshot buffers (see package doc).
 	// entLog is the append-only entity source of truth; each tick copies it
 	// into the working buffer so published snapshots stay stable per contract.
@@ -138,6 +142,7 @@ func NewGame(seed int64) *World {
 			make([]contract.CellState, Width*Height),
 			make([]contract.CellState, Width*Height),
 		},
+		waveGrowth: WaveGrowth,
 		entBufs: [2][]contract.EntityView{
 			make([]contract.EntityView, 0, cityW*cityH),
 			make([]contract.EntityView, 0, cityW*cityH),

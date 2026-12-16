@@ -46,6 +46,7 @@ func main() {
 	seed := int64(defaultSeed)
 	txlogPath := flag.String("txlog", "cnz-tx.log", "transaction log base name (written only with -debug; base is auto-prefixed YYYYMMDD-hhmmss- per run; 'off' disables)")
 	debugFlag := flag.Bool("debug", false, "debug mode: write the transaction log and draw the verification line; decided once at startup, zero per-tick cost when off")
+	waveGrowthFlag := flag.Float64("wavegrowth", game.WaveGrowth, "wave-size growth factor: Wave N spawns 1+floor(N*value) zombies (default 2.0)")
 	flag.Parse()
 	if len(os.Args) > 1 {
 		if s, err := strconv.ParseInt(os.Args[1], 10, 64); err == nil {
@@ -85,6 +86,7 @@ func main() {
 	r.Debug = *debugFlag                         // verification line: decided once at startup
 
 	w := game.NewGame(seed)
+	w.SetWaveGrowth(*waveGrowthFlag)
 	input := client.NewInputState(game.Width, game.Height)
 	ticker := time.NewTicker(frameInterval)
 	defer ticker.Stop()
@@ -137,6 +139,7 @@ func main() {
 			// a fresh game (new World, same seed behavior).
 			if restart {
 				w = game.NewGame(seed)
+				w.SetWaveGrowth(*waveGrowthFlag)
 				input.ResetCursor()
 			}
 		}
