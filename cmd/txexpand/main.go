@@ -75,10 +75,23 @@ func Expand(r io.Reader, w io.Writer) error {
 	var growth float64
 	haveHeader := false
 	var events []inputEvent
+	var endLine *endMark
+	trailing := 0
 	for sc.Scan() {
 		line := sc.Text()
+		if endLine != nil {
+			// Trailing garbage after the end marker: a bug in whatever
+			// wrote the log must not inflate or mislead the expansion.
+			trailing++
+			continue
+		}
 		if strings.HasPrefix(line, "# seed=") {
 			seed, growth, haveHeader = parseHeader(line)
+			continue
+		}
+		if strings.HasPrefix(line, "# end ") {
+			em := parseEndLine(line)
+			endLine = &em
 			continue
 		}
 		if !strings.HasPrefix(line, "input tick=") {
@@ -117,6 +130,9 @@ func Expand(r io.Reader, w io.Writer) error {
 	}
 	segs = append(segs, cur)
 
+	sh := game.NewStateHasher(game.Width, game.Height)
+	var last contract.WorldSnapshot
+	haveLast := false
 	for _, seg := range segs {
 		world := game.NewGame(seed)
 		world.SetWaveGrowth(growth)
@@ -132,10 +148,55 @@ func Expand(r io.Reader, w io.Writer) error {
 			if line := diffLine(prev, snap); line != "" {
 				fmt.Fprintln(w, line)
 			}
+			sh.Add(snap.Tick, snap)
 			prev = snap
+			last = snap
+			haveLast = true
+		}
+	}
+	if endLine != nil {
+		if trailing > 0 {
+			fmt.Fprintf(os.Stderr, "txexpand: warning: %d trailing line(s) after end marker ignored\n", trailing)
+		}
+		if haveLast {
+			got := sh.Hex()
+			if got != endLine.hash {
+				return fmt.Errorf("state hash mismatch: expansion produced %s, log records %s (simulation diverged)", got, endLine.hash)
+			}
+			if last.CityHP != endLine.cityHP || last.AliveZombies != endLine.alive || last.Tick != endLine.tick {
+				return fmt.Errorf("end-line HUD fields do not match replay: log cityHP=%d alive=%d tick=%d, replay cityHP=%d alive=%d tick=%d",
+					endLine.cityHP, endLine.alive, endLine.tick, last.CityHP, last.AliveZombies, last.Tick)
+			}
 		}
 	}
 	return nil
+}
+
+// endMark is a parsed "# end ..." terminal line: the run's final stats and
+// the state-hash chain digest used to validate an expansion replay.
+type endMark struct {
+	tick   int64
+	cityHP int64
+	alive  int64
+	hash   string
+}
+
+// parseEndLine parses "# end seed=... growth=... tick=N cityHP=... ... hash=... reason=...".
+func parseEndLine(line string) endMark {
+	var em endMark
+	for _, f := range strings.Fields(strings.TrimPrefix(line, "# ")) {
+		switch {
+		case strings.HasPrefix(f, "tick="):
+			em.tick, _ = strconv.ParseInt(strings.TrimPrefix(f, "tick="), 10, 64)
+		case strings.HasPrefix(f, "cityHP="):
+			em.cityHP, _ = strconv.ParseInt(strings.TrimPrefix(f, "cityHP="), 10, 64)
+		case strings.HasPrefix(f, "alive="):
+			em.alive, _ = strconv.ParseInt(strings.TrimPrefix(f, "alive="), 10, 64)
+		case strings.HasPrefix(f, "hash="):
+			em.hash = strings.TrimPrefix(f, "hash=")
+		}
+	}
+	return em
 }
 
 // parseHeader parses "# seed=%d growth=%g grid=%dx%d city=%s".

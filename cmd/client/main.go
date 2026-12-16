@@ -88,6 +88,7 @@ func main() {
 	w := game.NewGame(seed)
 	w.SetWaveGrowth(*waveGrowthFlag)
 	input := client.NewInputState(game.Width, game.Height)
+	var lastSnap contract.WorldSnapshot
 	ticker := time.NewTicker(frameInterval)
 	defer ticker.Stop()
 
@@ -96,6 +97,9 @@ func main() {
 		case <-ctx.Done():
 			// Restore the cursor before leaving the alternate frame state.
 			os.Stdout.WriteString("\x1b[?25h\x1b[0m")
+			if tx != nil {
+				tx.End("ctrl-c", lastSnap)
+			}
 			return
 		case <-ticker.C:
 			// Poll input every frame: the drain goroutine keeps stdin
@@ -103,6 +107,10 @@ func main() {
 			keys := pollKeys()
 			cmds, restart := input.Feed(keys)
 			snap := w.Step(cmds)
+			if tx != nil {
+				tx.AddState(snap.Tick, snap)
+				lastSnap = snap
+			}
 			// Transaction log (user request 2026-12-16, minimal format):
 			// one-time header + one input-trace line per input event.
 			// The sim is deterministic given (seed, input), so per-tick
@@ -132,6 +140,9 @@ func main() {
 
 			input.SetGameOver(snap.GameOver)
 			if err := r.Render(snap); err != nil {
+				if tx != nil {
+					tx.End("render-error", lastSnap)
+				}
 				return // terminal gone (e.g. pipe closed): exit quietly
 			}
 			// Story 4 restart rule, now decided inside InputState: on

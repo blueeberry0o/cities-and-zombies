@@ -1,8 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"citiesandzombies/client"
+	"citiesandzombies/contract"
+	"citiesandzombies/game"
 )
 
 // TestExpandReplaysMinimalLog: the headless expander turns a minimal log
@@ -57,4 +62,48 @@ func boolCount(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// TestExpandEndLineValidation: the end line's state hash validates the
+// expansion: a correct hash passes, a tampered hash fails with a mismatch
+// error, and a tampered HUD field fails the cross-check.
+func TestExpandEndLineValidation(t *testing.T) {
+	// Replay the fixture run to compute the true chain digest.
+	w := game.NewGame(42)
+	w.SetWaveGrowth(2.0)
+	sh := game.NewStateHasher(game.Width, game.Height)
+	input := client.NewInputState(game.Width, game.Height)
+	var last contract.WorldSnapshot
+	for tick := int64(1); tick <= 100; tick++ {
+		var cmds []contract.Command
+		if tick == 100 {
+			c, _ := input.Feed([]byte("w"))
+			cmds = c
+		}
+		snap := w.Step(cmds)
+		sh.Add(snap.Tick, snap)
+		last = snap
+	}
+	endLine := fmt.Sprintf("# end seed=42 growth=2 tick=%d cityHP=%d cityMaxHP=%d alive=%d kills=%d score=%d wave=%d units=%d hash=%s reason=ctrl-c",
+		last.Tick, last.CityHP, last.CityMaxHP, last.AliveZombies, last.Kills, last.Score, last.Wave, 4, sh.Hex())
+	in := "# seed=42 growth=2 grid=200x150 city=97,73,7,5\n" +
+		"input tick=100 keys=\"w\" cmds=- restart=false\n" + endLine + "\n"
+
+	var out strings.Builder
+	if err := Expand(strings.NewReader(in), &out); err != nil {
+		t.Fatalf("Expand with valid end line: %v", out.String())
+	}
+	if !strings.Contains(out.String(), "+40:z@") {
+		t.Fatalf("expanded trace missing wave-1 spawns: %q", out.String())
+	}
+	// Tamper the hash: expansion must refuse.
+	bad := strings.Replace(in, sh.Hex(), strings.Repeat("0", 64), 1)
+	if err := Expand(strings.NewReader(bad), &strings.Builder{}); err == nil {
+		t.Fatal("Expand with tampered hash must error")
+	}
+	// Tamper a HUD field: expansion must refuse.
+	bad2 := strings.Replace(in, "cityHP="+fmt.Sprint(last.CityHP), "cityHP=1", 1)
+	if err := Expand(strings.NewReader(bad2), &strings.Builder{}); err == nil {
+		t.Fatal("Expand with tampered cityHP must error")
+	}
 }

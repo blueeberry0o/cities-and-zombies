@@ -84,3 +84,81 @@ func TestTxLoggerNoCityHeader(t *testing.T) {
 		t.Errorf("header = %q, want city rect '-'", got)
 	}
 }
+
+// TestTxLoggerEndLine: the terminal "# end" line is written exactly once,
+// carries the run's final stats + state-hash chain, and is idempotent.
+func TestTxLoggerEndLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{
+		Width: 10, Height: 5, Tick: 7,
+		CityHP: 400, CityMaxHP: 500, AliveZombies: 3,
+		Kills: 1, Score: 2, Wave: 1,
+		Entities: []contract.EntityView{
+			{ID: 1, Kind: contract.KindUnit, Pos: contract.Vec2{X: 0, Y: 0}},
+			{ID: 2, Kind: contract.KindUnit, Pos: contract.Vec2{X: 1, Y: 0}},
+		},
+	}
+	tl.Header(42, 2.0, snap)
+	tl.AddState(7, snap)
+	tl.End("ctrl-c", snap)
+	tl.End("ctrl-c", snap) // idempotent: second call writes nothing
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2 (header + one end line): %q", len(lines), lines)
+	}
+	if !strings.HasPrefix(lines[1], "# end seed=42 growth=2 tick=7 ") {
+		t.Errorf("end line prefix wrong: %q", lines[1])
+	}
+	for _, want := range []string{"cityHP=400", "cityMaxHP=500", "alive=3", "kills=1", "score=2", "wave=1", "units=2", "reason=ctrl-c"} {
+		if !strings.Contains(lines[1], want) {
+			t.Errorf("end line missing %q: %q", want, lines[1])
+		}
+	}
+	// hash= is a 64-hex sha256 digest.
+	fields := strings.Fields(lines[1])
+	var hashField string
+	for _, f := range fields {
+		if strings.HasPrefix(f, "hash=") {
+			hashField = strings.TrimPrefix(f, "hash=")
+		}
+	}
+	if len(hashField) != 64 {
+		t.Errorf("hash field length = %d, want 64: %q", len(hashField), hashField)
+	}
+}
+
+// TestTxLoggerInflationGuard: SetMaxBytes caps growth: once the cap is hit,
+// further input lines are dropped and the end marker records reason=size.
+func TestTxLoggerInflationGuard(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	tl.Header(42, 2.0, contract.WorldSnapshot{Width: 10, Height: 5})
+	tl.SetMaxBytes(40)
+	for i := int64(1); i <= 10; i++ {
+		tl.Input(i, "w", "-", false)
+	}
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(string(data), "reason=size") {
+		t.Errorf("end marker with reason=size missing: %q", data)
+	}
+}

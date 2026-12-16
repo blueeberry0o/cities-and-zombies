@@ -2,10 +2,17 @@
 // transaction log (user request 2026-12-16: "minimal: seed + input trace
 // only"). The simulation is deterministic given (seed, input sequence), so
 // the log stores only what is NOT reproducible from those two: a one-time
-// header (seed, grid size, city rect) and the input trace (every key event,
-// command and restart, each with its tick). Moves, spawns, deaths and city
-// HP movement are reproducible by re-running the same seed with the same
-// input, so they stay out of the file.
+// header (seed, wave growth, grid size, city rect) and the input trace
+// (every key event, command and restart, each with its tick). Moves, spawns,
+// deaths and city HP movement are reproducible by re-running the same seed
+// with the same input, so they stay out of the file.
+//
+// The terminal end line ("# end ...") marks the run's end so a buggy or
+// truncated run can never inflate the log silently: it carries the final
+// tick, the HUD fields an expansion replay needs for validation, and the
+// state-hash chain digest (game.StateHasher: sha256 folded once per tick
+// over entities + HUD + cell layer) so a replay elsewhere can prove it
+// reproduced this exact run (user request 2026-12-16).
 //
 // The log is client-side and non-invasive: the client writes it from what
 // it fed to the simulation, so the simulation stays untouched and the log
@@ -18,6 +25,7 @@ import (
 	"os"
 
 	"citiesandzombies/contract"
+	"citiesandzombies/game"
 )
 
 // TxLogger appends the minimal transaction log to a file. The zero value
@@ -27,6 +35,13 @@ type TxLogger struct {
 	w          *bufio.Writer
 	disabled   bool
 	headerDone bool
+	endDone    bool
+	maxBytes   int64
+	written    int64
+	lastSnap   contract.WorldSnapshot
+	seed       int64
+	growth     float64
+	sh         *game.StateHasher
 }
 
 // NewTxLogger opens path for appending and writes nothing yet. A path of
@@ -39,8 +54,18 @@ func NewTxLogger(path string) (*TxLogger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &TxLogger{f: f, w: bufio.NewWriter(f)}, nil
+	return &TxLogger{
+		f:  f,
+		w:  bufio.NewWriter(f),
+		sh: game.NewStateHasher(game.Width, game.Height),
+	}, nil
 }
+
+// SetMaxBytes caps the log file size (user request 2026-12-16: inflation
+// guard — a bug that floods input lines can never grow the log without
+// bound): once the cap is reached, further input lines are dropped and the
+// terminal end marker is written with reason=size. 0 disables the cap.
+func (t *TxLogger) SetMaxBytes(n int64) { t.maxBytes = n }
 
 // Close flushes and closes the underlying file. Safe on a disabled logger.
 func (t *TxLogger) Close() error {
@@ -66,6 +91,8 @@ func (t *TxLogger) Header(seed int64, growth float64, snap contract.WorldSnapsho
 		return
 	}
 	t.headerDone = true
+	t.seed = seed
+	t.growth = growth
 	fmt.Fprintf(t.w, "# seed=%d growth=%g grid=%dx%d city=%s\n",
 		seed, growth, snap.Width, snap.Height, cityRectString(snap))
 	_ = t.w.Flush()
@@ -79,8 +106,49 @@ func (t *TxLogger) Input(tick int64, keys, cmds string, restart bool) {
 	if t.disabled {
 		return
 	}
-	fmt.Fprintf(t.w, "input tick=%d keys=%s cmds=%s restart=%t\n",
+	if t.maxBytes > 0 && t.written >= t.maxBytes {
+		t.End("size", t.lastSnap)
+		t.disabled = true
+		return
+	}
+	// keys is already rendered by the caller (describeKeys quotes it);
+	// Input writes the field verbatim.
+	line := fmt.Sprintf("input tick=%d keys=%s cmds=%s restart=%t\n",
 		tick, keys, cmds, restart)
+	fmt.Fprint(t.w, line)
+	t.written += int64(len(line))
+	_ = t.w.Flush()
+}
+
+// AddState folds one tick's snapshot into the run's state-hash chain (no-op
+// when disabled). The chain is what the end line's hash= field carries, so
+// an expansion replay elsewhere can prove it reproduced this run exactly.
+func (t *TxLogger) AddState(tick int64, snap contract.WorldSnapshot) {
+	if t.disabled {
+		return
+	}
+	t.lastSnap = snap
+	t.sh.Add(tick, snap)
+}
+
+// End writes the terminal "# end" line exactly once: the run's seed/growth,
+// the final tick, the HUD fields an expansion replay needs for validation,
+// the state-hash chain digest and the exit reason. Safe on a disabled
+// logger and on repeated calls (only the first writes).
+func (t *TxLogger) End(reason string, snap contract.WorldSnapshot) {
+	if t.disabled || t.endDone {
+		return
+	}
+	t.endDone = true
+	units := 0
+	for _, e := range snap.Entities {
+		if e.Kind == contract.KindUnit {
+			units++
+		}
+	}
+	fmt.Fprintf(t.w, "# end seed=%d growth=%g tick=%d cityHP=%d cityMaxHP=%d alive=%d kills=%d score=%d wave=%d units=%d hash=%s reason=%s\n",
+		t.seed, t.growth, snap.Tick, snap.CityHP, snap.CityMaxHP, snap.AliveZombies,
+		snap.Kills, snap.Score, snap.Wave, units, t.sh.Hex(), reason)
 	_ = t.w.Flush()
 }
 
