@@ -436,3 +436,44 @@ func TestANSISelectedUnitHighlight(t *testing.T) {
 		t.Error("keymap hint line missing")
 	}
 }
+
+// TestNoColorModeZombieStackDepthGlyphs: in no-color mode the zombie glyph
+// encodes stack depth (user change request 2026-12-16, option "fully
+// graduated"): 1='z', 2='Z', 3='w', 4+='W'. Depth is derived from the
+// entity log per frame.
+func TestNoColorModeZombieStackDepthGlyphs(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	const w, h = 10, 5
+	s := contract.WorldSnapshot{
+		Width:  w,
+		Height: h,
+		Cells:  make([]contract.CellState, w*h),
+	}
+	// Depths 1..4 on cells (0,0), (2,0), (4,0), (6,0); one extra zombie
+	// stacked on the depth-3 cell pushes it to 4 => 'W'... keep depths
+	// exact: 1,2,3,4 via four cells with 1,2,3,4 entities.
+	stacks := []int{1, 2, 3, 4}
+	for x, depth := range stacks {
+		for i := 0; i < depth; i++ {
+			s.Entities = append(s.Entities, contract.EntityView{
+				ID:   int64(len(s.Entities)),
+				Kind: contract.KindZombie,
+				Pos:  contract.Vec2{X: int32(x * 2), Y: 0},
+			})
+			s.Cells[0*w+int(x*2)] = contract.CellState{Kind: contract.KindZombie}
+		}
+	}
+	var out bytes.Buffer
+	r := NewANSI(&out)
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	grid := strings.Split(stripEscapes(frame), "\n")[:h]
+	glyphs := strings.Join(grid, "\n")
+	for depth, want := range map[int]byte{1: 'z', 2: 'Z', 3: 'w', 4: 'W'} {
+		if n := bytes.Count([]byte(glyphs), []byte{want}); n != 1 {
+			t.Errorf("depth %d glyph %q appears %d times, want 1", depth, want, n)
+		}
+	}
+}

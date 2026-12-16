@@ -142,6 +142,11 @@ func cellColor(c contract.CellState) string {
 // space for empty ground, walls, and unknown kinds. In no-color mode
 // cells are visible by SHAPE, not color; '+' is distinct from '#' (city),
 // 'z' (zombie) and ' ' (empty), keeping 1 cell = 1 character.
+//
+// Zombie cells additionally carry their STACK DEPTH in no-color mode
+// (user change request 2026-12-16, option "fully graduated"): see
+// zombieStackGlyph — the glyph alphabet z/Z/w/W encodes 1..4 stacked
+// zombies so occupancy pressure is visible at a glance.
 func cellGlyph(c contract.CellState) byte {
 	if c.IsCity || c.Kind == contract.KindCity {
 		return '#'
@@ -153,6 +158,23 @@ func cellGlyph(c contract.CellState) byte {
 		return '+'
 	}
 	return ' '
+}
+
+// zombieStackGlyph maps a zombie stack depth (number of zombie entities
+// on one cell) to its no-color glyph: 1='z', 2='Z', 3='w', 4+='W'
+// (occupancy caps stacks at maxStack=4; anything beyond still reads 'W').
+// The graduated alphabet makes stack pressure visible without color.
+func zombieStackGlyph(depth int) byte {
+	switch {
+	case depth <= 1:
+		return 'z'
+	case depth == 2:
+		return 'Z'
+	case depth == 3:
+		return 'w'
+	default:
+		return 'W'
+	}
 }
 
 // Render writes one full frame: hide cursor, home + clear, draw every
@@ -183,6 +205,16 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	// grid; otherwise centered on the grid middle so the centered city
 	// cluster stays visible on small terminals.
 	origX, origY := clipOrigin(snapshot, w, h)
+
+	// Zombie stack depth per cell (user change request 2026-12-16):
+	// no-color mode encodes 1..4 stacked zombies as z/Z/w/W. Built once
+	// per frame from the entity log (the cell layer carries Kind only).
+	zDepth := make(map[int]int)
+	for _, e := range snapshot.Entities {
+		if e.Kind == contract.KindZombie {
+			zDepth[int(e.Pos.Y)*int(snapshot.Width)+int(e.Pos.X)]++
+		}
+	}
 
 	for y := int32(0); y < h; y++ {
 		rowStart := (y + origY) * snapshot.Width
@@ -230,9 +262,12 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 				b.WriteByte(' ')
 			} else {
 				// No-color mode: shape carries the information.
-				if selMatch {
+				switch {
+				case selMatch:
 					b.WriteByte('U') // selected unit: distinct shape
-				} else {
+				case cell.Kind == contract.KindZombie:
+					b.WriteByte(zombieStackGlyph(zDepth[int(y+origY)*int(snapshot.Width)+int(x+origX)]))
+				default:
 					b.WriteByte(cellGlyph(cell))
 				}
 			}
