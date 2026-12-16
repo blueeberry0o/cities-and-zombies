@@ -37,7 +37,8 @@ func zombieEntityCount(ents []contract.EntityView) int {
 }
 
 // TestWaveCurve is the Story 2 table-driven proof of the wave curve:
-// Wave N spawns exactly 1 + floor(N * WaveGrowth) zombies. Zombies
+// Wave N spawns exactly 1 + floor(WaveGrowth^(N-1)) zombies (exponential,
+// user request 2026-12-16). Zombies
 // accumulate while the city stands, so after N waves the alive count is
 // the sum of WaveCount(1..N). Story 4 adds city siege damage: once the
 // city pool hits 0 the sim freezes and waves stop firing, so this test
@@ -63,7 +64,7 @@ func TestWaveCurve(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			// Independent restatement of the curve: 1 + floor(N * WaveGrowth), with an
+			// Independent restatement of the curve: 1 + floor(b^(N-1)), with an
 			// epsilon so float representation error cannot mask drift.
 			cum := int64(0)
 			for n := int64(1); n <= tc.n; n++ {
@@ -155,7 +156,7 @@ func TestWaveCountFormula(t *testing.T) {
 
 // TestWaveTimingAndPlacement runs 350 ticks (waves 1, 2, 3) and asserts:
 //   - no zombie exists before tick 100,
-//   - wave N appears exactly at tick 100*N with count 1+floor(N*1.2),
+//   - wave N appears exactly at tick 100*N with count 1+floor(1.2^(N-1)),
 //   - every spawned zombie sits on a grid border cell,
 //   - the snapshot Wave/AliveZombies fields track the waves.
 func TestWaveTimingAndPlacement(t *testing.T) {
@@ -298,7 +299,7 @@ func TestNonWaveTicksAllocationFree(t *testing.T) {
 }
 
 // TestWaveGrowthOverride: the per-World growth factor (user request
-// 2026-12-16: float argument, default 2.0) drives wave sizes: Wave N spawns
+// 2026-12-16: float argument, default 1.2) drives wave sizes: Wave N spawns
 // 1+floor(b^(N-1)) — exponential in N. SetWaveGrowth overrides; <=0 clamps to a tiny positive
 // so waves never vanish.
 func TestWaveGrowthOverride(t *testing.T) {

@@ -57,7 +57,7 @@
 **So that** I feel increasing pressure
 
 **Acceptance criteria:**
-- [x] Wave N spawns `1 + floor(N * 1.2)` zombies at random edge cells — integer-exact formula, table-driven test
+- [x] Wave N spawns `1 + floor(b^(N-1))` zombies at random edge cells (exponential base b, default 1.2; user change request 2026-12-16) — integer-exact formula, table-driven test
 - [x] Wave interval is exactly 100 ticks (10 seconds at 10 tps) — wave N at tick 100*N, tested
 - [x] Table-driven test proves the wave curve for N = 1, 10, 50, 100 (plus 2, 99, 299, 300)
 - [x] Zombies are visible as green cells on the grid — green (38;5;46) in color mode; 'z' glyph in NO_COLOR mode (user terminal strips color)
