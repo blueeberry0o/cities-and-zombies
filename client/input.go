@@ -1,29 +1,63 @@
-// input.go — Story 5 keyboard command state machine: unit selection and
-// target placement. It is PURE: no I/O, no goroutines, no clock. The caller
-// (cmd/client) owns the raw stdin reader (cmd/client/keyinput.go) and feeds
-// it raw byte chunks here; Feed consumes them and returns the resulting
-// commands plus whether a restart was requested.
+// input.go — Story 5/6 keyboard command state machine: unit selection,
+// target placement, and build modes. It is PURE: no I/O, no goroutines,
+// no clock. The caller (cmd/client) owns the raw stdin reader
+// (cmd/client/keyinput.go) and feeds it raw byte chunks here; Feed
+// consumes them and returns the resulting commands plus whether a restart
+// was requested.
 //
 // Key map (user-directed, 2026-12-16):
 //   - '0'                clear the selection (group command: every unit)
 //   - '1'..'4'           select the n-th unit (simulation order)
 //   - WASD / arrows      move the target cursor (always; clamped to grid)
 //   - Enter (CR or LF)   send the move-to command at the cursor for the
-//     selection (group when nothing is selected)
-//   - Esc (0x1b alone)   clear the selection
+//     selection (group when nothing is selected); in a build mode, send
+//     the matching build command at the cursor and KEEP the mode (rapid
+//     placement)
+//   - Esc (0x1b alone)   clear the selection; in a build mode, cancel the
+//     build mode (back to the normal move-to flow)
+//   - 'b'                toggle wall-build mode (Story 6; Enter emits
+//     contract.CmdBuild at the cursor). Digits keep working in every
+//     mode: unit selection is unaffected by the build mode.
+//   - 't'                toggle tower-build mode (Story 6; Enter emits
+//     contract.CmdBuildTower at the cursor)
 //   - game over screen: any printable byte or Enter restarts the run
-//     (Story 4 behavior, preserved)
+//     (Story 4 behavior, preserved; it wins over build modes)
 //
-// There is no mode and no mouse: selection, targeting and confirmation are
-// three plain key classes, and the cursor is client-side planning state the
-// simulation never sees. Confirming produces contract.Command{Type:
-// CmdMoveTo, Entity: <selected>}: Entity 0 is the group command
-// (game/world.go:Step applies it to every unit), a non-zero Entity moves
-// only that unit. SetUnits mirrors the live unit list each frame and prunes
-// a selection whose unit died.
+// Selection, targeting and confirmation are plain key classes, and the
+// cursor is client-side planning state the simulation never sees. The
+// Story 6 build mode is the one bit of stateful mode: 'b'/'t' enter it, Esc
+// cancels it. Confirming without a build mode produces
+// contract.Command{Type: CmdMoveTo, Entity: <selected>}: Entity 0 is the
+// group command (game/world.go:Step applies it to every unit), a non-zero
+// Entity moves only that unit. SetUnits mirrors the live unit list each
+// frame and prunes a selection whose unit died.
 package client
 
 import "citiesandzombies/contract"
+
+// BuildMode selects what Enter builds in build mode (Story 6). BuildNone
+// is the zero value: the normal move-to flow.
+type BuildMode int
+
+const (
+	// BuildNone: no build mode; Enter sends the move-to command.
+	BuildNone BuildMode = iota
+	// BuildWall: Enter sends contract.CmdBuild at the cursor (wall).
+	BuildWall
+	// BuildTower: Enter sends contract.CmdBuildTower at the cursor.
+	BuildTower
+)
+
+// String names the mode for the renderer hint line: "", "wall", "tower".
+func (m BuildMode) String() string {
+	switch m {
+	case BuildWall:
+		return "wall"
+	case BuildTower:
+		return "tower"
+	}
+	return ""
+}
 
 // Key byte constants: the raw-mode byte values the state machine reacts to.
 const (
@@ -58,6 +92,11 @@ type InputState struct {
 	// Both are client-side planning state the simulation never sees.
 	units    []int64
 	selected int64
+	// buildMode is the Story 6 placement mode (none/wall/tower):
+	// client-side planning state the simulation never sees. 'b'/'t' toggle
+	// into the matching mode, Esc cancels it, Enter emits the matching
+	// build command at the cursor while keeping the mode.
+	buildMode BuildMode
 }
 
 // NewInputState returns an input state machine clamped to a w×h grid, with
@@ -81,6 +120,7 @@ func (s *InputState) ResetCursor() {
 	s.Cursor = contract.Vec2{X: s.boundsX / 2, Y: s.boundsY / 2}
 	s.escPending = false
 	s.selected = 0
+	s.buildMode = BuildNone
 }
 
 // SetGameOver mirrors the latest snapshot's GameOver flag into the state
@@ -105,6 +145,11 @@ func (s *InputState) SetUnits(ids []int64) {
 // (group command). cmd/client reads it each frame to highlight the unit and
 // tag the move-to command.
 func (s *InputState) SelectedID() int64 { return s.selected }
+
+// BuildMode returns the active placement mode (Story 6): BuildNone, or the
+// wall/tower mode entered with 'b'/'t'. cmd/client reads it each frame for
+// the renderer hint line.
+func (s *InputState) BuildMode() BuildMode { return s.buildMode }
 
 // hasUnit reports whether id is in the live unit list.
 func (s *InputState) hasUnit(id int64) bool {
@@ -133,11 +178,17 @@ func (s *InputState) selectDigit(b byte) {
 // it produced plus whether a restart was requested. It is the entire hotkey
 // logic, pure and table-testable:
 //
-//   - digits '0'-'4' pick the selection (0 = group, n = n-th unit).
+//   - digits '0'-'4' pick the selection (0 = group, n = n-th unit); they
+//     keep working inside build modes (unit selection is independent).
 //   - WASD / arrows move the target cursor (clamped to the grid).
-//   - Enter sends the move-to command at the cursor for the selection; on
-//     the game-over screen it requests a restart instead.
-//   - a lone Esc clears the selection.
+//   - 'b' / 't' toggle wall- / tower-build mode (pressing the same key
+//     again cancels back to none; the other key switches modes).
+//   - Enter sends the move-to command at the cursor for the selection, or
+//     the matching build command when a build mode is active (the mode is
+//     KEPT: rapid placement); on the game-over screen it requests a restart
+//     instead (the Story 4 rule wins over build modes).
+//   - a lone Esc cancels the build mode when one is active, otherwise
+//     clears the selection.
 //   - on the game-over screen any printable byte or Enter requests a
 //     restart (Story 4 rule); control bytes and arrow sequences are ignored.
 func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) {
@@ -161,8 +212,14 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 				// practice.)
 				continue
 			}
-			// A real lone Esc: clear the selection.
-			s.selected = 0
+			// A real lone Esc: cancel the build mode when one is
+			// active (back to the normal move-to flow), otherwise
+			// clear the selection.
+			if s.buildMode != BuildNone {
+				s.buildMode = BuildNone
+			} else {
+				s.selected = 0
+			}
 			continue
 		case b == keyEsc:
 			s.escPending = true
@@ -171,6 +228,14 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 		switch {
 		case b >= '0' && b <= '4':
 			s.selectDigit(b)
+		case b == 'b' && !s.gameOver:
+			s.toggleBuildMode(BuildWall)
+		case b == 't' && !s.gameOver:
+			s.toggleBuildMode(BuildTower)
+		case b == 'b', b == 't':
+			// Game-over screen: every printable byte is the Story 4
+			// restart signal, build modes included.
+			restart = true
 		case b == 'w', b == 'a', b == 's', b == 'd':
 			s.moveCursor(keyVec(b))
 		case b == 'A', b == 'B', b == 'C', b == 'D':
@@ -179,7 +244,19 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 			s.moveCursor(arrowVec(b))
 		case b == keyEnterCR || b == keyEnterLF:
 			if s.gameOver {
+				// Story 4 restart rule wins over build modes.
 				restart = true
+			} else if s.buildMode != BuildNone {
+				// Story 6: place the structure at the cursor and KEEP
+				// the mode (rapid placement).
+				cmdType := contract.CmdBuild
+				if s.buildMode == BuildTower {
+					cmdType = contract.CmdBuildTower
+				}
+				cmds = append(cmds, contract.Command{
+					Type:   cmdType,
+					Target: s.Cursor,
+				})
 			} else {
 				// Send the move-to at the cursor for the selection.
 				cmds = append(cmds, contract.Command{
@@ -197,6 +274,17 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 		// Control bytes (other than ESC, handled above) are ignored.
 	}
 	return cmds, restart
+}
+
+// toggleBuildMode applies the 'b'/'t' hotkeys: pressing the mode's own key
+// again cancels back to BuildNone (the normal move-to flow); pressing the
+// other key switches modes directly.
+func (s *InputState) toggleBuildMode(m BuildMode) {
+	if s.buildMode == m {
+		s.buildMode = BuildNone
+		return
+	}
+	s.buildMode = m
 }
 
 // moveCursor applies a signed step to the cursor, clamped to the grid.

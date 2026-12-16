@@ -2,14 +2,17 @@
 // (game.NewGame), runs a frame loop at 10 fps, and renders each snapshot
 // with the ANSI terminal renderer.
 //
-// Input (Story 5): raw-mode stdin (key_linux.go) is drained by a background
-// reader into keysCh; every frame the loop polls it (pollKeys) and feeds the
-// bytes to client.InputState — the pure key→command state machine that owns
-// the move-to hotkeys ('m' enters move-to mode; arrows/WASD move the
-// client-side cursor; Enter confirms → a group contract.CmdMoveTo; Esc
-// cancels). The cursor is client-side presentation state only (it lives in
-// client.InputState; the simulation never sees it) — the CmdMoveTo command
-// is built there and handed to game.Step here.
+// Input (Story 5/6): raw-mode stdin (key_linux.go) is drained by a
+// background reader into keysCh; every frame the loop polls it (pollKeys)
+// and feeds the bytes to client.InputState — the pure key→command state
+// machine that owns the move-to hotkeys (WASD/arrows move the client-side
+// cursor; Enter confirms → a group contract.CmdMoveTo; Esc cancels) and
+// the Story 6 build modes ('b' wall / 't' tower: Enter emits
+// contract.CmdBuild / contract.CmdBuildTower at the cursor, keeping the
+// mode; Esc cancels back to the move-to flow). The cursor is client-side
+// presentation state only (it lives in client.InputState; the simulation
+// never sees it) — the commands are built there and handed to game.Step
+// here, which applies them (build commands place structure cells).
 //
 // Exit is Ctrl-C: the loop installs a SIGINT handler that restores the
 // cursor and quits cleanly. The game-over restart rule is unchanged (Story
@@ -129,6 +132,9 @@ func main() {
 			// client-side only — the simulation never sees it.
 			cur := input.CursorPos()
 			r.Cursor = &cur
+			// Story 6: surface the active build mode in the hint line
+			// so the player knows what Enter places.
+			r.BuildMode = input.BuildMode()
 			// Cycle-selection wiring (user request): feed the live unit-ID list
 			// (simulation order) into the input state machine; mirror the selected
 			// unit's position into the renderer for highlight.
@@ -214,6 +220,8 @@ func commandName(t contract.CommandType) string {
 		return "attack"
 	case contract.CmdBuild:
 		return "build"
+	case contract.CmdBuildTower:
+		return "build-tower"
 	case contract.CmdSelect:
 		return "select"
 	default:

@@ -5,6 +5,13 @@ import (
 	"os"
 )
 
+// colTower is the 256-color SGR foreground sequence for tower cells
+// (Story 6): bright magenta, distinct from every other kind — city blue
+// (33), zombie green (46), unit cyan (51), selected-unit yellow (226),
+// wall grey (245) and empty near-black (16). It lives here (the color
+// policy file) and is consumed by renderer.go's cellColor.
+const colTower = "\x1b[38;5;201m"
+
 // DetectColorEnabled reports whether the terminal attached to w is likely
 // to render colors. It is stdlib-only (os.Getenv + os.File.Stat), with no
 // terminal library.

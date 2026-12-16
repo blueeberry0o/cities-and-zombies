@@ -61,7 +61,9 @@ type TerminalSize struct {
 // drawn as '+' with SGR reverse video on top of whatever the simulation
 // put there (1 cell still = 1 char; the overlay never changes frame
 // geometry). The cursor is clamped to the grid while drawing, so a stale
-// or out-of-range value can never panic the renderer.
+// or out-of-range value can never panic the renderer. The same overlay
+// covers Story 6 build-mode placement feedback (no new overlay: the
+// inverted cell IS the placement cursor in every mode).
 //
 // Game-over screen: when snapshot.GameOver is true, two extra plain-text
 // lines trail the status line — a "GAME OVER" banner with the run's
@@ -100,6 +102,11 @@ type ANSI struct {
 	// the cursor cell's depth, so stack semantics can be checked against
 	// the glyphs during playtesting.
 	Debug bool
+	// BuildMode is the active Story 6 placement mode (none/wall/tower).
+	// When set, the hint line carries a " [build:wall]" / " [build:tower]"
+	// suffix so the player knows the mode. Plain text, one line, like the
+	// rest of the hint. cmd/client mirrors InputState.BuildMode() each frame.
+	BuildMode BuildMode
 	// buf is the per-frame scratch buffer; frames are composed in it and
 	// written to w in a single Write (one syscall per frame, DESIGN.md §4).
 	buf bytes.Buffer
@@ -137,16 +144,19 @@ func cellColor(c contract.CellState) string {
 		return colUnit
 	case c.Kind == contract.KindWall:
 		return colWall
+	case c.Kind == contract.KindTower:
+		return colTower // bright magenta: towers (Story 6; see color.go)
 	default:
 		return colEmpty
 	}
 }
 
 // cellGlyph returns the monochrome shape for a grid cell: '#' for city
-// cells, 'z' for zombie cells, '+' for player unit cells (Story 5), a
-// space for empty ground, walls, and unknown kinds. In no-color mode
-// cells are visible by SHAPE, not color; '+' is distinct from '#' (city),
-// 'z' (zombie) and ' ' (empty), keeping 1 cell = 1 character.
+// cells, 'z' for zombie cells, '+' for player unit cells (Story 5), 'T'
+// for tower cells (Story 6), a space for empty ground, walls, and
+// unknown kinds. In no-color mode cells are visible by SHAPE, not color;
+// '+'/'T' are distinct from '#' (city), 'z' (zombie) and ' ' (empty),
+// keeping 1 cell = 1 character.
 //
 // Zombie cells additionally carry their STACK DEPTH in no-color mode
 // (user change request 2026-12-16, option "fully graduated"): see
@@ -161,6 +171,8 @@ func cellGlyph(c contract.CellState) byte {
 		return 'z'
 	case contract.KindUnit:
 		return '+'
+	case contract.KindTower:
+		return 'T'
 	}
 	return ' '
 }
@@ -290,7 +302,12 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 		snapshot.CityHP, snapshot.CityMaxHP, snapshot.Score)
 	// Keymap hint (user-directed key flow): plain text, extra output below
 	// the grid — never part of it. Always shown: the key map never changes.
+	// In a Story 6 build mode the hint carries the mode suffix (e.g.
+	// " [build:wall]") so the placement mode is visible in one line.
 	b.WriteString("\nkeys: 0-4 select | WASD target | Enter send | Esc clear")
+	if mode := a.BuildMode.String(); mode != "" {
+		b.WriteString(" [build:" + mode + "]")
+	}
 	if a.Debug {
 		// Verification line (user request 2026-12-16): stack-depth
 		// histogram over the visible zombie cells plus the cursor cell's

@@ -516,3 +516,250 @@ func TestRendererDebugLineFlagDriven(t *testing.T) {
 		t.Errorf("'g' changed selection state: %d", st.SelectedID())
 	}
 }
+
+// --- Story 6: build modes (wall/tower) ---
+
+// TestInputBuildModeWall: 'b' enters wall-build mode; Enter emits
+// contract.CmdBuild at the cursor and KEEPS the mode (rapid placement:
+// the second Enter emits a second command); WASD moves the placement
+// cursor; 't' switches directly to tower mode; pressing 'b' again toggles
+// back to none.
+func TestInputBuildModeWall(t *testing.T) {
+	s := NewInputState(10, 5)
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("initial build mode = %v, want none", s.BuildMode())
+	}
+	// Enter with no build mode is still move-to (Story 5 flow intact).
+	if cmds, _ := s.Feed([]byte("\r")); !equalCmds(cmds,
+		[]contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}}}) {
+		t.Fatalf("pre-build Enter = %+v, want move-to", cmds)
+	}
+	// 'b' enters wall mode with no command emitted.
+	if cmds, _ := s.Feed([]byte("b")); len(cmds) != 0 {
+		t.Fatalf("'b' emitted cmds %+v, want none", cmds)
+	}
+	if got := s.BuildMode(); got != BuildWall {
+		t.Fatalf("after 'b': build mode = %v, want wall", got)
+	}
+	// WASD moves the cursor inside the mode.
+	s.Feed([]byte("d"))
+	if want := (contract.Vec2{X: 6, Y: 2}); s.Cursor != want {
+		t.Fatalf("cursor in build mode = %+v, want %+v", s.Cursor, want)
+	}
+	// Enter emits CmdBuild at the cursor and keeps the mode.
+	cmds, restart := s.Feed([]byte("\r\r")) // two Enters: mode kept
+	if restart {
+		t.Fatal("Enter in build mode requested restart")
+	}
+	wantCmd := []contract.Command{
+		{Type: contract.CmdBuild, Target: contract.Vec2{X: 6, Y: 2}},
+		{Type: contract.CmdBuild, Target: contract.Vec2{X: 6, Y: 2}}, // mode kept
+	}
+	if !equalCmds(cmds, wantCmd) {
+		t.Fatalf("Enter in wall mode = %+v, want %+v", cmds, wantCmd)
+	}
+	if s.BuildMode() != BuildWall {
+		t.Fatalf("mode not kept after Enter: %v", s.BuildMode())
+	}
+	// 't' switches directly to tower mode.
+	if cmds, _ := s.Feed([]byte("t")); len(cmds) != 0 {
+		t.Fatalf("'t' emitted cmds %+v, want none", cmds)
+	}
+	if got := s.BuildMode(); got != BuildTower {
+		t.Fatalf("after 't' in wall mode: build mode = %v, want tower", got)
+	}
+	if cmds, _ := s.Feed([]byte("\r")); !equalCmds(cmds,
+		[]contract.Command{{Type: contract.CmdBuildTower, Target: contract.Vec2{X: 6, Y: 2}}}) {
+		t.Fatalf("Enter in tower mode = %+v, want CmdBuildTower", cmds)
+	}
+	// Pressing the same key again toggles back to none.
+	if cmds, _ := s.Feed([]byte("t")); len(cmds) != 0 {
+		t.Fatalf("repeat 't' emitted cmds %+v, want none", cmds)
+	}
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("repeat 't' did not cancel: %v", s.BuildMode())
+	}
+}
+
+// TestInputBuildModeTower: 't' then Enter emits CmdBuildTower at the
+// cursor, repeatedly (rapid placement keeps the mode).
+func TestInputBuildModeTower(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.Feed([]byte("t"))
+	cmds, _ := s.Feed([]byte("\r\r"))
+	want := []contract.Command{
+		{Type: contract.CmdBuildTower, Target: contract.Vec2{X: 5, Y: 2}},
+		{Type: contract.CmdBuildTower, Target: contract.Vec2{X: 5, Y: 2}},
+	}
+	if !equalCmds(cmds, want) {
+		t.Fatalf("tower-mode Enters = %+v, want %+v", cmds, want)
+	}
+}
+
+// TestInputEscCancelsBuildMode: Esc cancels the build mode; Enter
+// afterwards behaves as the normal move-to flow.
+func TestInputEscCancelsBuildMode(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.Feed([]byte("bt")) // tower mode
+	if s.BuildMode() != BuildTower {
+		t.Fatalf("build mode = %v, want tower", s.BuildMode())
+	}
+	// A lone ESC arms; the next byte resolves the pending state.
+	s.Feed([]byte{0x1b})
+	if s.BuildMode() != BuildTower {
+		t.Fatal("ESC alone must not cancel yet (pending)")
+	}
+	s.Feed([]byte("x")) // resolves as lone Esc: cancels the build mode
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("build mode after Esc+x = %v, want none", s.BuildMode())
+	}
+	cmds, _ := s.Feed([]byte("\r"))
+	if !equalCmds(cmds, []contract.Command{
+		{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}},
+	}) {
+		t.Fatalf("Enter after Esc = %+v, want move-to", cmds)
+	}
+}
+
+// TestInputDigitsWorkInBuildMode: digits 0-4 select units inside build
+// modes — unit selection is unaffected by the placement mode.
+func TestInputDigitsWorkInBuildMode(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetUnits([]int64{7, 8, 9})
+	s.Feed([]byte("b"))
+	s.Feed([]byte{'2'})
+	if got := s.SelectedID(); got != 8 {
+		t.Fatalf("digit 2 in wall mode: selected = %d, want 8", got)
+	}
+	s.Feed([]byte("t"))
+	s.Feed([]byte{'3'})
+	if got := s.SelectedID(); got != 9 {
+		t.Fatalf("digit 3 in tower mode: selected = %d, want 9", got)
+	}
+	s.Feed([]byte{'0'})
+	if got := s.SelectedID(); got != 0 {
+		t.Fatalf("digit 0 in tower mode: selected = %d, want 0", got)
+	}
+}
+
+// TestInputGameOverRestartWinsOverBuildMode: on the game-over screen the
+// Story 4 restart rule wins: Enter (and any printable byte) restarts even
+// while a build mode would otherwise be active.
+func TestInputGameOverRestartWinsOverBuildMode(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetGameOver(true)
+	if _, restart := s.Feed([]byte("b")); !restart {
+		t.Fatal("printable 'b' on game-over screen must restart")
+	}
+	s2 := NewInputState(10, 5)
+	s2.SetGameOver(true)
+	s2.Feed([]byte("t"))
+	cmds, restart := s2.Feed([]byte("\r"))
+	if !restart {
+		t.Fatal("Enter on game-over screen with tower mode active must restart")
+	}
+	if len(cmds) != 0 {
+		t.Fatalf("game-over Enter emitted cmds %+v, want none", cmds)
+	}
+}
+
+// TestInputResetCursorClearsBuildMode: a restart re-centers the cursor and
+// clears the build mode: a fresh run begins in the normal move-to flow.
+func TestInputResetCursorClearsBuildMode(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.Feed([]byte("b"))
+	s.Feed([]byte("a"))
+	s.ResetCursor()
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("build mode after ResetCursor = %v, want none", s.BuildMode())
+	}
+	if want := (contract.Vec2{X: 5, Y: 2}); s.Cursor != want {
+		t.Fatalf("cursor after reset = %+v, want %+v", s.Cursor, want)
+	}
+}
+
+// TestRendererTowerGlyphNoColor: in NO_COLOR mode tower cells render as
+// 'T' (walls stay a space, as before); the glyph is distinct from every
+// other no-color shape.
+func TestRendererTowerGlyphNoColor(t *testing.T) {
+	tower := cellGlyph(contract.CellState{Kind: contract.KindTower})
+	if tower != 'T' {
+		t.Fatalf("cellGlyph(KindTower) = %q, want 'T'", tower)
+	}
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := NewANSI(&out)
+	if r.Color {
+		t.Fatal("NewANSI must detect no-color when NO_COLOR is set")
+	}
+	s := snapshot(10, 5, 0, 0, 0, 0)
+	s.Cells[0*10+4] = contract.CellState{Kind: contract.KindTower}
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if n := countRuns(frame, "T"); n != 1 {
+		t.Errorf("'T' glyphs = %d, want 1 (the tower cell)", n)
+	}
+	if hasSGR(frame) {
+		t.Error("no-color frame must not contain SGR color codes")
+	}
+	// 49 spaces: the tower cell carries a 'T' instead of a space.
+	if n := countNonEscapedCells(frame); n != 49 {
+		t.Errorf("cell glyphs = %d, want 49 (the tower 'T' is not a space)", n)
+	}
+}
+
+// TestRendererTowerColorDistinct: in color mode tower cells carry their
+// own SGR sequence, distinct from every other kind's color, and the tower
+// color is present in the frame.
+func TestRendererTowerColorDistinct(t *testing.T) {
+	// The tower color must be its own sequence, distinct from all others.
+	cols := []string{colTower, colCity, colZombie, colUnit, colUnitSel, colWall, colEmpty}
+	for i := range cols {
+		for j := i + 1; j < len(cols); j++ {
+			if cols[i] == cols[j] {
+				t.Errorf("colors not distinct: %q == %q", cols[i], cols[j])
+			}
+		}
+	}
+	var out bytes.Buffer
+	r := newColorRenderer(&out)
+	s := snapshot(10, 5, 0, 0, 0, 0)
+	s.Cells[0*10+4] = contract.CellState{Kind: contract.KindTower}
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if n := countRuns(frame, colTower); n != 1 {
+		t.Errorf("tower color emitted %d times, want 1 (one run)", n)
+	}
+}
+
+// TestRendererHintLineShowsBuildMode: with BuildMode set, the hint line
+// carries the " [build:wall]" / " [build:tower]" suffix (one line, plain
+// text); with none, the hint is unchanged.
+func TestRendererHintLineShowsBuildMode(t *testing.T) {
+	baseHint := "keys: 0-4 select | WASD target | Enter send | Esc clear"
+	for _, tc := range []struct {
+		mode BuildMode
+		want string
+	}{
+		{BuildNone, baseHint},
+		{BuildWall, baseHint + " [build:wall]"},
+		{BuildTower, baseHint + " [build:tower]"},
+	} {
+		var out bytes.Buffer
+		r := newColorRenderer(&out)
+		r.BuildMode = tc.mode
+		s := snapshot(10, 5, 0, 0, 1, 1)
+		if err := r.Render(s); err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+		lines := strings.Split(stripEscapes(out.String()), "\n")
+		got := lines[len(lines)-1]
+		if got != tc.want {
+			t.Errorf("mode %v: hint line = %q, want %q", tc.mode, got, tc.want)
+		}
+	}
+}
