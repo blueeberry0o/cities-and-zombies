@@ -230,7 +230,8 @@ func TestUnitsBlockedByWalls(t *testing.T) {
 }
 
 // TestAutoDefendKill: a zombie entering a unit's defense radius dies in
-// exactly ceil(ZombieHP / UnitDamagePerTick) ticks and Kills increments;
+// exactly one tick per unit (UnitDamagePerTick = ZombieHP: 1 kill per unit
+// per tick) and Kills increments;
 // a zombie OUTSIDE the radius is untouched — units never pursue.
 func TestAutoDefendKill(t *testing.T) {
 	tests := []struct {
@@ -239,8 +240,8 @@ func TestAutoDefendKill(t *testing.T) {
 		wantKilled bool
 		wantDeathT int // ticks until the zombie dies (when killed)
 	}{
-		{name: "zombie at the defense radius edge dies", zombieAt: contract.Vec2{X: 60, Y: 75 + DefenseRadius}, wantKilled: true, wantDeathT: 15},
-		{name: "zombie deep inside the radius dies", zombieAt: contract.Vec2{X: 60, Y: 75}, wantKilled: true, wantDeathT: 15},
+		{name: "zombie at the defense radius edge dies", zombieAt: contract.Vec2{X: 60, Y: 75 + DefenseRadius}, wantKilled: true, wantDeathT: 1},
+		{name: "zombie deep inside the radius dies", zombieAt: contract.Vec2{X: 60, Y: 75}, wantKilled: true, wantDeathT: 1},
 		{name: "zombie outside the aggro radius is untouched", zombieAt: contract.Vec2{X: 150, Y: 75 + AggroRadius + 5}, wantKilled: false},
 	}
 	wantDeath := (int(ZombieHP) + int(UnitDamagePerTick) - 1) / int(UnitDamagePerTick)
@@ -342,8 +343,11 @@ func TestZombieAggroOverride(t *testing.T) {
 }
 
 // TestUnitDeathIsFinite: units killed by zombie pressure are removed for
-// good — no respawn, ever. 8 adjacent zombies deal 8*UnitDamagePerTick = 16
-// per tick, so a UnitHP = 200 unit dies in exactly 13 ticks.
+// good — no respawn, ever. Under the 1-kill-per-unit-per-tick model a unit
+// only dies when the adjacent stack outpaces its throughput: 14 zombies
+// stacked on one adjacent cell deal 14*ZombieDamagePerTick = 28 per tick
+// initially; the cumulative chew crosses UnitHP = 200 at tick 12, before the
+// unit can clear the stack (it would clear it at tick 14).
 func TestUnitDeathIsFinite(t *testing.T) {
 	w := NewGame(17)
 	w.DisableWaves()
@@ -353,13 +357,14 @@ func TestUnitDeathIsFinite(t *testing.T) {
 	}
 	w.killUnit(0)
 	w.addUnit(60, 75)
-	// 3 zombies adjacent (Chebyshev 1) to the unit deal 3*UnitDamagePerTick
-	// = 16 per tick while the unit deals UnitDamagePerTick = 2 to EACH of
-	// them: the unit dies in ceil(UnitHP / 16) = 13 ticks, before it can
-	// kill any zombie (15 ticks). Unit death is finite and permanent.
-	addZombiesAt(w, []contract.Vec2{
-		{X: 59, Y: 74}, {X: 60, Y: 74}, {X: 61, Y: 74}, {X: 59, Y: 75}, {X: 61, Y: 75}, {X: 59, Y: 76}, {X: 60, Y: 76}, {X: 61, Y: 76},
-	})
+	// 14 zombies stacked on one adjacent cell: the unit kills one per tick but
+	// the stack chews harder than 200 HP survives; unit death is finite and
+	// permanent.
+	zs := make([]contract.Vec2, 14)
+	for i := range zs {
+		zs[i] = contract.Vec2{X: 60, Y: 74}
+	}
+	addZombiesAt(w, zs)
 	deathTick := int64(-1)
 	for tick := int64(1); tick <= 100; tick++ {
 		w.Step(nil)
@@ -368,9 +373,20 @@ func TestUnitDeathIsFinite(t *testing.T) {
 			break
 		}
 	}
-	wantDeath := (int(UnitHP) + 8*int(UnitDamagePerTick) - 1) / (8 * int(UnitDamagePerTick))
-	if deathTick != int64(wantDeath) {
-		t.Fatalf("unit died at tick %d, want %d (ceil(UnitHP / (3*UnitDamagePerTick)))", deathTick, wantDeath)
+	// First tick whose cumulative chew (ZombieDamagePerTick per adjacent
+	// zombie, shrinking by one kill per tick) crosses UnitHP.
+	const k = 14
+	wantDeath := int64(0)
+	cum := int64(0)
+	for tick := int64(1); ; tick++ {
+		cum += int64(ZombieDamagePerTick) * (int64(k) - (tick - 1))
+		if cum >= int64(UnitHP) {
+			wantDeath = tick
+			break
+		}
+	}
+	if deathTick != wantDeath {
+		t.Fatalf("unit died at tick %d, want %d (cumulative chew crosses UnitHP)", deathTick, wantDeath)
 	}
 	// Finite and permanent: 500 more ticks with waves enabled change
 	// nothing about the unit count.
@@ -512,14 +528,10 @@ func TestUnitTargetsSpread(t *testing.T) {
 		w.addZombie(97+i, 80)
 	}
 	w.Step(nil)
-	hurt := 0
-	for _, hp := range w.zombieHP {
-		if hp == ZombieHP-UnitDamagePerTick {
-			hurt++
-		}
-	}
-	if hurt != 4 {
-		t.Fatalf("zombies hurt after 1 tick = %d, want 4 distinct targets", hurt)
+	// One kill per unit per tick: 4 units claim 4 distinct zombies and kill
+	// them on the first combat tick.
+	if len(w.zombieHP) != 4 {
+		t.Fatalf("zombies alive after 1 tick = %d, want 4 (1 kill per unit per tick)", len(w.zombieHP))
 	}
 }
 
@@ -537,15 +549,9 @@ func TestUnitTargetsSpreadSameField(t *testing.T) {
 	w.addZombie(98, 80)
 	w.addZombie(98, 80)
 	w.Step(nil)
-	hurt := 0
-	for _, hp := range w.zombieHP {
-		if hp == ZombieHP-UnitDamagePerTick {
-			hurt++
-		}
-	}
-	// Exactly the two stacked zombies take damage: two units shot, the rest
-	// stalled (no third target existed in their reach).
-	if hurt != 2 {
-		t.Fatalf("zombies hurt after 1 tick = %d, want 2 (one shooter per zombie)", hurt)
+	// Exactly the two stacked zombies die: two units shot (one kill each),
+	// the rest stalled (no third target existed in their reach).
+	if len(w.zombieHP) != 0 {
+		t.Fatalf("zombies alive after 1 tick = %d, want 0 (one kill per shooter per tick)", len(w.zombieHP))
 	}
 }

@@ -53,14 +53,20 @@ const (
 	// gives zombies real HP fields.
 	ZombieHP int32 = 30
 
-	// UnitDamagePerTick is the damage ONE unit deals per tick to EACH
-	// zombie within its defense radius (auto-defend hits every zombie in
-	// range, in place).
-	UnitDamagePerTick int32 = 2
+	// UnitDamagePerTick is the damage ONE unit deals per tick to its claimed
+	// target. It equals ZombieHP so a unit kills exactly ONE zombie per tick
+	// (user request 2026-12-16: "they do not kill 1 zombie per unit and
+	// tick" — throughput cap is 1 kill per unit per tick; claim-based target
+	// spread keeps units on distinct targets so no shot is wasted).
+	UnitDamagePerTick int32 = ZombieHP
 
-	// UnitHP is the hit points of one unit. With UnitDamagePerTick = 2,
-	// a unit kills a lone zombie in ZombieHP/UnitDamagePerTick = 15
-	// ticks; exactly ceil(UnitHP / (3*UnitDamagePerTick)) = 3 zombies
+	// ZombieDamagePerTick is the damage ONE adjacent zombie deals per tick
+	// to its target unit (asymmetric aggression: zombies chew units, units
+	// kill zombies one-per-tick).
+	ZombieDamagePerTick int32 = 2
+
+	// UnitHP is the hit points of one unit. With ZombieDamagePerTick = 2,
+	// 3 adjacent zombies deal 6 per tick; exactly ceil(UnitHP / (3*ZombieDamagePerTick)) zombies
 	// adjacent to a unit kill it in 34 ticks (UnitHP 200, playtest-tuned). Units are hammers the
 	// player must position, not immovable walls.
 	UnitHP int32 = 200
@@ -366,7 +372,7 @@ func (w *World) chaseAggroedZombies() {
 // all zombie damage, so a unit killed this tick still dealt its damage
 // (simultaneous resolution). Zero allocations per tick.
 func (w *World) applyUnitCombat() {
-	// 1. Zombie -> unit damage.
+	// 1. Zombie -> unit damage (ZombieDamagePerTick per adjacent zombie).
 	for zi := range w.pos {
 		u := w.zombieTarget[zi]
 		if u < 0 || u >= len(w.unitPos) {
@@ -374,7 +380,7 @@ func (w *World) applyUnitCombat() {
 		}
 		z, un := w.pos[zi], w.unitPos[u]
 		if max(absI32(z.X-un.X), absI32(z.Y-un.Y)) <= 1 {
-			w.unitHP[u] -= UnitDamagePerTick
+			w.unitHP[u] -= ZombieDamagePerTick
 		}
 	}
 	// 2. Unit -> zombie damage (auto-defend, throughput-limited AND
