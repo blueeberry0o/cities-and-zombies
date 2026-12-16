@@ -68,6 +68,10 @@ type World struct {
 	// 2026-12-16: float argument; default WaveGrowth = 2.0; override via
 	// SetWaveGrowth).
 	waveGrowth float64
+	// waveInterval is the per-World tick interval between waves (user request
+	// 2026-12-16: a startup argument, default WaveInterval = 100; override
+	// via SetWaveInterval).
+	waveInterval int64
 	// combatClaim marks zombies already claimed as a unit's target this
 	// tick so units take DIFFERENT targets when the pile allows (user
 	// request 2026-12-16: max kills per tick). Reused in place, no per-tick
@@ -147,7 +151,8 @@ func NewGame(seed int64) *World {
 			make([]contract.CellState, Width*Height),
 			make([]contract.CellState, Width*Height),
 		},
-		waveGrowth: WaveGrowth,
+		waveGrowth:   WaveGrowth,
+		waveInterval: WaveInterval,
 		entBufs: [2][]contract.EntityView{
 			make([]contract.EntityView, 0, cityW*cityH),
 			make([]contract.EntityView, 0, cityW*cityH),
@@ -167,9 +172,9 @@ func NewGame(seed int64) *World {
 	}
 	w.cells = w.cellBufs[0]
 	w.entities = w.entBufs[0]
-	w.waves.nextWaveTick = WaveInterval // Wave 1 lands at tick 100.
-	w.cityHP = CityMaxHP0               // Story 4: the city pool starts full.
-	w.dirty = true                      // first Step rebuilds the flow field from the city.
+	w.waves.nextWaveTick = w.waveInterval // Wave 1 lands at tick waveInterval.
+	w.cityHP = CityMaxHP0                 // Story 4: the city pool starts full.
+	w.dirty = true                        // first Step rebuilds the flow field from the city.
 	w.placeCityCluster()
 	w.buildEntities()
 	w.placeInitialUnits() // Story 5: the finite starting army, adjacent to the city.

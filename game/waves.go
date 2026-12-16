@@ -20,6 +20,20 @@ package game
 // tick WaveInterval * N, so Wave 1 lands at tick 100.
 const WaveInterval int64 = 100
 
+// SetWaveInterval overrides this World's ticks-between-waves (user request
+// 2026-12-16: a startup argument; values <= 0 clamp to 1 so waves keep
+// firing). The next wave tick is recomputed from the waves fired so far.
+func (w *World) SetWaveInterval(n int64) {
+	if n < 1 {
+		n = 1
+	}
+	w.waveInterval = n
+	w.waves.nextWaveTick = w.waves.wave * w.waveInterval
+	if w.waves.wave == 0 {
+		w.waves.nextWaveTick = w.waveInterval
+	}
+}
+
 // WaveGrowth is the DEFAULT wave-size growth knob (Story 8 criterion:
 // "difficulty curve is tunable via a single constant"). Wave N spawns
 // 1 + floor(N * WaveGrowth) zombies. Playtest feedback 2026-12-15: growth
@@ -80,7 +94,7 @@ func (s *waveScheduler) fire(tick int64, w *World) bool {
 		w.addZombie(x, y)
 	}
 	// aliveZombies is maintained by addZombie (single source of truth).
-	s.nextWaveTick += WaveInterval
+	s.nextWaveTick += w.waveInterval
 	return true
 }
 

@@ -312,3 +312,37 @@ func TestWaveGrowthOverride(t *testing.T) {
 		t.Fatalf("growth 0 clamped away waves: WaveCount(1) = %d", w.WaveCount(1))
 	}
 }
+
+// TestWaveIntervalOverride: the ticks-between-waves is a startup argument
+// (user request 2026-12-16): Wave N lands at tick N*interval; SetWaveInterval
+// overrides the 100 default; <=0 clamps to 1.
+func TestWaveIntervalOverride(t *testing.T) {
+	w := NewGame(7)
+	w.SetWaveInterval(50)
+	fired := int64(0)
+	for i := int64(1); i <= 100; i++ {
+		snap := w.Step(nil)
+		if snap.Wave > fired {
+			fired = snap.Wave
+		}
+	}
+	if fired != 2 {
+		t.Fatalf("waves fired by tick 100 with interval 50 = %d, want 2", fired)
+	}
+	// Default interval: wave 1 lands at tick 100.
+	d := NewGame(7)
+	fired = 0
+	for i := int64(1); i <= 100; i++ {
+		snap := d.Step(nil)
+		if snap.Wave > fired {
+			fired = snap.Wave
+		}
+	}
+	if fired != 1 {
+		t.Fatalf("waves fired by tick 100 with default interval = %d, want 1", fired)
+	}
+	w.SetWaveInterval(0) // clamp to 1: waves keep firing
+	if w.waveInterval != 1 {
+		t.Fatalf("interval clamp: %d, want 1", w.waveInterval)
+	}
+}

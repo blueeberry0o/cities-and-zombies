@@ -47,6 +47,7 @@ func main() {
 	txlogPath := flag.String("txlog", "cnz-tx.log", "transaction log base name (written only with -debug; base is auto-prefixed YYYYMMDD-hhmmss- per run; 'off' disables)")
 	debugFlag := flag.Bool("debug", false, "debug mode: write the transaction log and draw the verification line; decided once at startup, zero per-tick cost when off")
 	waveGrowthFlag := flag.Float64("wavegrowth", game.WaveGrowth, "wave-size growth factor: Wave N spawns 1+floor(N*value) zombies (default 2.0)")
+	waveIntervalFlag := flag.Int64("waveinterval", game.WaveInterval, "ticks between waves: Wave N lands at tick N*value (default 100)")
 	flag.Parse()
 	if len(os.Args) > 1 {
 		if s, err := strconv.ParseInt(os.Args[1], 10, 64); err == nil {
@@ -87,6 +88,7 @@ func main() {
 
 	w := game.NewGame(seed)
 	w.SetWaveGrowth(*waveGrowthFlag)
+	w.SetWaveInterval(*waveIntervalFlag)
 	input := client.NewInputState(game.Width, game.Height)
 	var lastSnap contract.WorldSnapshot
 	ticker := time.NewTicker(frameInterval)
@@ -151,6 +153,7 @@ func main() {
 			if restart {
 				w = game.NewGame(seed)
 				w.SetWaveGrowth(*waveGrowthFlag)
+				w.SetWaveInterval(*waveIntervalFlag)
 				input.ResetCursor()
 			}
 		}
