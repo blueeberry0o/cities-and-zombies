@@ -2,12 +2,13 @@
 //
 // The flow-field is a multi-source Dijkstra over the 200x150 grid with an
 // 8-directional neighborhood. City cells are sources (distance 0). Stepping
-// into an empty or city cell costs 1; stepping into a wall cell costs
-// wallStepCost, so zombies path AROUND walls when a cheaper non-wall route
-// exists and chew through when enclosed (chew rule lives in world.go).
+// into an empty or city cell costs 1; stepping into a blocking structure
+// cell (wall, or tower since Story 6) costs
+// wallStepCost, so zombies path AROUND structures when a cheaper non-wall
+// route exists and chew through when enclosed (chew rule lives in world.go).
 //
 // Recompute policy: the field is recomputed only when the grid mutates in a
-// way that changes distances (wall placed, wall destroyed). That is a rare
+// way that changes distances (structure placed/destroyed). That is a rare
 // event (player-driven), so allocations inside recompute are acceptable and
 // documented; the per-tick hot loop (zombie movement) only READS the field
 // and allocates nothing.
@@ -19,7 +20,8 @@ import (
 	"citiesandzombies/contract"
 )
 
-// wallStepCost is the flow-field cost of entering a wall cell. High enough
+// wallStepCost is the flow-field cost of entering a wall or tower cell
+// (Story 6: towers block zombie movement exactly like walls). High enough
 // that zombies prefer any non-wall detour, low enough that Dijkstra still
 // routes through walls when enclosed (they chew instead of walking).
 const wallStepCost int32 = 100
@@ -122,7 +124,7 @@ func (f *flowField) recompute(cells []contract.CellState) {
 			}
 			ni := ny*Width + nx
 			cost := int32(1)
-			if cells[ni].Kind == contract.KindWall {
+			if k := cells[ni].Kind; k == contract.KindWall || k == contract.KindTower {
 				cost = wallStepCost
 			}
 			nd := d + cost

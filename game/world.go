@@ -42,8 +42,26 @@ const (
 
 	// WallHP is the hit points of a placed wall. Story 3 chew rule: each
 	// zombie adjacent to a blocking wall removes 1 HP per tick, so a lone
-	// zombie chews through in WallHP ticks.
+	// zombie chews through in WallHP ticks. The same field carries tower
+	// structure HP (Story 6) via CellState.WallHP.
 	WallHP int32 = 10
+
+	// TowerHP is the structure hit points of a placed tower. Same chew rule
+	// as walls: each zombie chewing a tower removes 1 HP per tick, so a lone
+	// zombie destroys it in TowerHP ticks. Tuned well above WallHP: towers
+	// are durable firepower anchors, walls are cheap chewable screens.
+	TowerHP int32 = 40
+
+	// TowerRadius is the Chebyshev auto-attack radius of a tower: the
+	// nearest in-radius zombie (ties break by lowest zombie index) takes
+	// TowerDamagePerTick damage per tick.
+	TowerRadius int32 = 12
+
+	// TowerDamagePerTick is the damage ONE tower deals per tick to its single
+	// nearest in-radius target (throughput-limited: one target per tower per
+	// tick, same discipline as units). At ZombieHP = 30 a lone tower kills
+	// exactly one zombie per ceil(30/6) = 5 ticks.
+	TowerDamagePerTick int32 = 6
 
 	// maxStack is the occupancy cap per cell for siege spreading: a stuck
 	// zombie shuffles laterally toward a same-distance cell below the cap,
@@ -77,6 +95,12 @@ type World struct {
 	// request 2026-12-16: max kills per tick). Reused in place, no per-tick
 	// allocation once grown.
 	combatClaim []bool
+	// towerBest accumulates per-zombie damage from towers this tick
+	// (Story 6): every tower adds TowerDamagePerTick to its single
+	// nearest in-radius target, so several towers may focus one zombie.
+	// Reused in place, no per-tick allocation once grown (same shape as
+	// combatClaim).
+	towerBest []int32
 	// cellBufs/entBufs are the ping-pong snapshot buffers (see package doc).
 	// entLog is the append-only entity source of truth; each tick copies it
 	// into the working buffer so published snapshots stay stable per contract.
@@ -254,13 +278,42 @@ func (w *World) placeWall(x, y int) bool {
 	return true
 }
 
-// chew applies the Story 3 chew rule: a zombie whose best step is a wall
-// removes 1 HP from that wall per tick; at 0 the wall becomes empty ground
-// and the flow field is marked dirty for the next tick.
+// placeTower implements the CmdBuildTower command: a tower cell may only
+// replace empty ground (same validation as placeWall). Returns false when
+// the placement is rejected (out of bounds or occupied). The structure HP
+// lives in the CellState.WallHP field (shared with walls); placement marks
+// the flow field dirty so the next tick's pathing treats the tower as
+// blocking.
+func (w *World) placeTower(x, y int) bool {
+	if x < 0 || x >= Width || y < 0 || y >= Height {
+		return false
+	}
+	i := y*Width + x
+	if w.cells[i].Kind != contract.KindEmpty {
+		return false
+	}
+	w.cells[i].Kind = contract.KindTower
+	w.cells[i].WallHP = TowerHP
+	w.dirty = true
+	return true
+}
+
+// isBlocking reports whether cell i holds a structure zombies cannot enter
+// (wall or tower) and must therefore chew through when it is the best step.
+func (w *World) isBlocking(i int) bool {
+	k := w.cells[i].Kind
+	return k == contract.KindWall || k == contract.KindTower
+}
+
+// chew applies the Story 3 chew rule (extended by Story 6 to towers): a
+// zombie whose best step is a blocking structure removes 1 HP from that
+// structure per tick; at 0 the structure becomes empty ground and the flow
+// field is marked dirty for the next tick, so the horde re-paths through
+// the gap.
 func (w *World) chew(v contract.Vec2) {
 	i := int(v.Y)*Width + int(v.X)
 	c := &w.cells[i]
-	if c.Kind != contract.KindWall {
+	if c.Kind != contract.KindWall && c.Kind != contract.KindTower {
 		return
 	}
 	c.WallHP--
@@ -316,7 +369,7 @@ func (w *World) stepOne(cur contract.Vec2, rot int) contract.Vec2 {
 		}
 		ni := ny*Width + nx
 		nd := w.flow.distAt(ni)
-		isWall := w.cells[ni].Kind == contract.KindWall
+		isWall := w.isBlocking(ni)
 		if nd < bestD && w.occ[ni] < maxStack {
 			bestD = nd
 			best = contract.Vec2{X: int32(nx), Y: int32(ny)}
@@ -370,7 +423,10 @@ func (w *World) moveZombies() {
 		w.pos[i] = n
 		ni := int(n.Y)*Width + int(n.X)
 		w.occ[ni]++
-		if !w.cells[ni].IsCity {
+		// Only stamp empty ground: structure cells (wall, tower) keep their
+		// Kind while a zombie occupies them, so the structure survives a
+		// zombie standing on (or marching through) its cell. Story 6.
+		if w.cells[ni].Kind == contract.KindEmpty {
 			w.cells[ni].Kind = contract.KindZombie
 		}
 	}
@@ -381,8 +437,8 @@ func (w *World) moveZombies() {
 // move-to) -> flow-field rebuild when dirty -> wave spawns -> zombie
 // movement (flow-field march) -> aggro decisions -> aggro chase -> unit
 // movement -> city siege + unit combat -> entity-view sync -> snapshot
-// publish. Commands other than CmdBuild/CmdMoveTo(Entity==0) are ignored
-// (towers arrive in Story 6).
+// publish. Commands other than CmdBuild/CmdBuildTower/CmdMoveTo are ignored
+// (Story 6 wires tower placement).
 func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 	// Story 4 game-over freeze: once the city pool hits 0 the simulation
 	// stops — no waves, no movement, no damage. Step keeps returning the
@@ -402,6 +458,8 @@ func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 		switch {
 		case c.Type == contract.CmdBuild:
 			w.placeWall(int(c.Target.X), int(c.Target.Y))
+		case c.Type == contract.CmdBuildTower:
+			w.placeTower(int(c.Target.X), int(c.Target.Y))
 		case c.Type == contract.CmdMoveTo && c.Entity == 0:
 			// Story 5 group command: every unit receives the destination.
 			w.setUnitDestinations(c.Target)
@@ -434,6 +492,7 @@ func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 	w.chaseAggroedZombies()
 	w.moveUnits()
 	w.applyCitySiege()
+	w.applyTowerFire()
 	w.applyUnitCombat()
 	w.syncEntityViews()
 	return w.snapshot()

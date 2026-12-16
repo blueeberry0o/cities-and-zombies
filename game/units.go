@@ -198,11 +198,12 @@ func (w *World) setUnitDestinations(dst contract.Vec2) {
 }
 
 // stepToward returns the 8-directional Chebyshev step from cur toward dst,
-// or cur when the step is blocked (out of bounds, wall cell, or — when
-// cityBlocks — a city cell) or when the stop distance is reached. Wall
-// cells always block; city cells block only for zombies (the Story 3
-// siege invariant), never for units (their own city is their marching
-// ground).
+// or cur when the step is blocked (out of bounds, wall or tower cell —
+// Story 6 structures block movement like walls — or — when
+// cityBlocks — a city cell) or when the stop distance is reached. Blocking
+// structure cells always block; city cells block only for zombies (the
+// Story 3 siege invariant), never for units (their own city is their
+// marching ground).
 func (w *World) stepToward(cur, dst contract.Vec2, stopChebyshev int32, cityBlocks bool) contract.Vec2 {
 	dx := int32(dst.X) - cur.X
 	dy := int32(dst.Y) - cur.Y
@@ -227,7 +228,10 @@ func (w *World) stepToward(cur, dst contract.Vec2, stopChebyshev int32, cityBloc
 		return cur
 	}
 	i := ny*Width + nx
-	if w.cells[i].Kind == contract.KindWall || (cityBlocks && w.cells[i].IsCity) {
+	if k := w.cells[i].Kind; k == contract.KindWall || k == contract.KindTower {
+		return cur
+	}
+	if cityBlocks && w.cells[i].IsCity {
 		return cur
 	}
 	return contract.Vec2{X: int32(nx), Y: int32(ny)}
