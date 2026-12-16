@@ -146,9 +146,10 @@ func (t *TxLogger) End(reason string, snap contract.WorldSnapshot) {
 			units++
 		}
 	}
-	fmt.Fprintf(t.w, "# end seed=%d growth=%g tick=%d cityHP=%d cityMaxHP=%d alive=%d kills=%d score=%d wave=%d units=%d hash=%s reason=%s\n",
+	// hash= is the LAST field: the validation digest closes the line.
+	fmt.Fprintf(t.w, "# end seed=%d growth=%g tick=%d cityHP=%d cityMaxHP=%d alive=%d kills=%d score=%d wave=%d units=%d reason=%s hash=%s\n",
 		t.seed, t.growth, snap.Tick, snap.CityHP, snap.CityMaxHP, snap.AliveZombies,
-		snap.Kills, snap.Score, snap.Wave, units, t.sh.Hex(), reason)
+		snap.Kills, snap.Score, snap.Wave, units, reason, t.sh.Hex())
 	_ = t.w.Flush()
 }
 
