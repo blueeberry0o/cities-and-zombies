@@ -279,10 +279,18 @@ func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
 				t.Fatalf("Render: %v", err)
 			}
 			frame := out.String()
-			// The cursor cell is drawn '+' + reverse video, regardless
-			// of what the simulation put there (here: empty ground).
-			if !bytes.Contains([]byte(frame), []byte("\x1b[7m+\x1b[0m")) {
-				t.Error("frame must contain the reverse-video '+' cursor overlay")
+			// The cursor cell is inverted in place (user change request
+			// 2026-12-16): reverse-video of the cell's OWN content —
+			// here empty ground, so a reverse-video space (no-color) or
+			// a reverse-video colored block (color). No '+' is stamped.
+			// The fixture's cursor cell (4,2) sits inside the city
+			// block, so the inverted content is the city's own.
+			wantOverlay := map[bool]string{
+				true:  "\x1b[7m" + colCity,
+				false: "\x1b[7m#\x1b[0m",
+			}[color]
+			if !bytes.Contains([]byte(frame), []byte(wantOverlay)) {
+				t.Errorf("frame must contain the inverted-cell cursor overlay %q", wantOverlay)
 			}
 			// Grid geometry unchanged: exactly 5 grid rows of 10
 			// glyphs, then the status line, then the move-to hint.
@@ -291,8 +299,8 @@ func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
 				t.Fatalf("frame lines = %d, want 7 (5 grid rows + status + hint): %q", len(lines), lines)
 			}
 			grid := lines[:5]
-			if n := countRuns(strings.Join(grid, "\n"), "+"); n != 1 {
-				t.Errorf("grid '+' glyphs = %d, want 1 (the cursor)", n)
+			if n := countRuns(strings.Join(grid, "\n"), "+"); n != 0 {
+				t.Errorf("grid '+' glyphs = %d, want 0 (the cursor no longer stamps '+')", n)
 			}
 			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear"
 			if lines[5] != wantStatusLine(hudSnapshot{tick: 1}) || lines[6] != wantHint {

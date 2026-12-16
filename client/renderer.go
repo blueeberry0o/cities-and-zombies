@@ -194,12 +194,22 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 				cell.Kind == contract.KindUnit
 			if a.Cursor != nil &&
 				x+origX == a.Cursor.X && y+origY == a.Cursor.Y {
-				// Move-to cursor overlay: '+' under SGR reverse video,
-				// drawn on top of whatever the simulation put in the cell.
-				// Still exactly one character: 1 cell = 1 char holds. A
-				// cursor outside the grid simply never matches (safe).
+				// Target cursor overlay (user change request
+				// 2026-12-16): INVERT the cell's own content —
+				// reverse-video glyph in no-color mode, reverse-video
+				// color block in color mode — instead of stamping a
+				// marker character on top. The cursor reads as "this
+				// cell is highlighted" without hiding what is there and
+				// without a stray '+'. Still exactly one character:
+				// 1 cell = 1 char holds. A cursor outside the grid
+				// simply never matches (safe).
 				b.WriteString("\x1b[7m")
-				b.WriteByte('+')
+				if a.Color {
+					b.WriteString(cellColor(cell))
+					b.WriteByte(' ')
+				} else {
+					b.WriteByte(cellGlyph(cell))
+				}
 				b.WriteString("\x1b[0m")
 				// The overlay's trailing reset leaves no active color: record
 				// this cell's color so the run-length state stays exact.

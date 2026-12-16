@@ -113,6 +113,7 @@ Legend: **[ASK]** = only the designer can decide · **[ASSUME]** = safe default 
 | 18 | Per-unit selection: TAB cycles the selected unit (client highlight); contract.CmdMoveTo carries Entity=<id> for per-unit move-to; Entity 0 stays the group command — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 | 19 | Selection hotkeys: digits 0-4 replace TAB cycling (0 = group command, 1-4 = n-th unit in simulation order; out-of-range digits ignored) — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 | 20 | Command flow is modeless and keyboard-only: digits 0-4 pick the selection, WASD/arrows move the target cursor at all times, Enter sends the move-to for the selection, Esc clears; the old 'm'-gated move-to mode and any mouse inclusion are removed — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
+| 21 | Target cursor overlay inverts the cell's own content (reverse-video glyph / color block) instead of stamping a marker character; no stray '+'"'" under the cursor — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 
 ## RTS Consequences (design fallout from the RTS decision)
 
