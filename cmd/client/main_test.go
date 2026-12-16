@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+
+	"citiesandzombies/contract"
 )
 
 // TestTxLogNamePrefix: the transaction log base name gains a
@@ -24,5 +26,16 @@ func TestTxLogNamePrefix(t *testing.T) {
 	got := txLogName("logs/my-cnz-tx.log")
 	if !custom.MatchString(filepath.Base(got)) || filepath.Dir(got) != "logs" {
 		t.Fatalf("txLogName(logs/my-cnz-tx.log) = %q, want logs/<stamp>-my-cnz-tx.log", got)
+	}
+}
+
+// TestExitReason: the log's end marker names a defeat as "lost" (the run
+// ended because the city fell), not as a quit (user report 2026-12-16).
+func TestExitReason(t *testing.T) {
+	if got := exitReason(contract.WorldSnapshot{GameOver: true}); got != "lost" {
+		t.Fatalf("exitReason(game over) = %q, want lost", got)
+	}
+	if got := exitReason(contract.WorldSnapshot{}); got != "exit" {
+		t.Fatalf("exitReason(alive) = %q, want exit", got)
 	}
 }

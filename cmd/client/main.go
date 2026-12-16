@@ -100,7 +100,7 @@ func main() {
 			// Restore the cursor before leaving the alternate frame state.
 			os.Stdout.WriteString("\x1b[?25h\x1b[0m")
 			if tx != nil {
-				tx.End("ctrl-c", lastSnap)
+				tx.End(exitReason(lastSnap), lastSnap)
 			}
 			return
 		case <-ticker.C:
@@ -143,7 +143,7 @@ func main() {
 			input.SetGameOver(snap.GameOver)
 			if err := r.Render(snap); err != nil {
 				if tx != nil {
-					tx.End("render-error", lastSnap)
+					tx.End(exitReason(lastSnap), lastSnap)
 				}
 				return // terminal gone (e.g. pipe closed): exit quietly
 			}
@@ -219,6 +219,16 @@ func commandName(t contract.CommandType) string {
 	default:
 		return fmt.Sprintf("cmd%d", uint8(t))
 	}
+}
+
+// exitReason names why the run ended for the log's end marker: a defeat
+// (game-over latch) is reported as "lost" — the run ended because the city
+// fell, not because the player quit; otherwise the exit cause stands.
+func exitReason(snap contract.WorldSnapshot) string {
+	if snap.GameOver {
+		return "lost"
+	}
+	return "exit"
 }
 
 // txLogName prefixes the transaction log base name with a

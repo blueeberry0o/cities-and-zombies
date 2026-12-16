@@ -85,7 +85,7 @@ func Expand(r io.Reader, w io.Writer) error {
 			trailing++
 			continue
 		}
-		if strings.HasPrefix(line, "# seed=") {
+		if strings.HasPrefix(line, "# start ") || strings.HasPrefix(line, "# seed=") {
 			seed, growth, haveHeader = parseHeader(line)
 			continue
 		}

@@ -93,7 +93,7 @@ func (t *TxLogger) Header(seed int64, growth float64, snap contract.WorldSnapsho
 	t.headerDone = true
 	t.seed = seed
 	t.growth = growth
-	fmt.Fprintf(t.w, "# seed=%d growth=%g grid=%dx%d city=%s\n",
+	fmt.Fprintf(t.w, "# start seed=%d growth=%g grid=%dx%d city=%s\n",
 		seed, growth, snap.Width, snap.Height, cityRectString(snap))
 	_ = t.w.Flush()
 }

@@ -43,7 +43,7 @@ func TestTxLoggerMinimalFile(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("log lines = %d, want 3 (header + two input events): %q", len(lines), lines)
 	}
-	if lines[0] != "# seed=42 growth=2 grid=10x5 city=0,0,1,1" {
+	if lines[0] != "# start seed=42 growth=2 grid=10x5 city=0,0,1,1" {
 		t.Errorf("header line = %q, want the seed/grid/city header", lines[0])
 	}
 	if lines[1] != `input tick=1 keys="w" cmds=move-to(1,0) restart=false` {
@@ -80,7 +80,7 @@ func TestTxLoggerNoCityHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read log: %v", err)
 	}
-	if got := strings.TrimSpace(string(data)); got != "# seed=7 growth=2 grid=4x4 city=-" {
+	if got := strings.TrimSpace(string(data)); got != "# start seed=7 growth=2 grid=4x4 city=-" {
 		t.Errorf("header = %q, want city rect '-'", got)
 	}
 }
