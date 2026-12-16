@@ -32,10 +32,13 @@ func TestTxLogNamePrefix(t *testing.T) {
 // TestExitReason: the log's end marker names a defeat as "lost" (the run
 // ended because the city fell), not as a quit (user report 2026-12-16).
 func TestExitReason(t *testing.T) {
-	if got := exitReason(contract.WorldSnapshot{GameOver: true}); got != "lost" {
-		t.Fatalf("exitReason(game over) = %q, want lost", got)
+	if got := exitReason(contract.WorldSnapshot{GameOver: true}, "ctrl-c"); got != "lost" {
+		t.Fatalf("exitReason(game over, ctrl-c) = %q, want lost", got)
 	}
-	if got := exitReason(contract.WorldSnapshot{}); got != "exit" {
-		t.Fatalf("exitReason(alive) = %q, want exit", got)
+	if got := exitReason(contract.WorldSnapshot{}, "ctrl-c"); got != "ctrl-c" {
+		t.Fatalf("exitReason(alive, ctrl-c) = %q, want ctrl-c", got)
+	}
+	if got := exitReason(contract.WorldSnapshot{}, "pipe-closed"); got != "pipe-closed" {
+		t.Fatalf("exitReason(alive, pipe-closed) = %q, want pipe-closed", got)
 	}
 }
