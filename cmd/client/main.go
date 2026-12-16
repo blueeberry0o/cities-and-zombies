@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -42,7 +43,7 @@ const (
 
 func main() {
 	seed := int64(defaultSeed)
-	txlogPath := flag.String("txlog", "cnz-tx.log", "transaction log file path (written only with -debug)")
+	txlogPath := flag.String("txlog", "cnz-tx.log", "transaction log base name (written only with -debug; base is auto-prefixed YYYYMMDD-hhmmss- per run; 'off' disables)")
 	debugFlag := flag.Bool("debug", false, "debug mode: write the transaction log and draw the verification line; decided once at startup, zero per-tick cost when off")
 	flag.Parse()
 	if len(os.Args) > 1 {
@@ -68,11 +69,13 @@ func main() {
 	var tx *client.TxLogger
 	record := func(contract.WorldSnapshot, contract.WorldSnapshot) {}
 	if *debugFlag {
+		name := txLogName(*txlogPath)
 		var err error
-		tx, err = client.NewTxLogger(*txlogPath)
+		tx, err = client.NewTxLogger(name)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "txlog: open failed:", err, "(continuing without logging)")
 		} else {
+			fmt.Fprintln(os.Stderr, "txlog: writing", name)
 			record = tx.Log
 			defer tx.Close()
 		}
@@ -156,4 +159,22 @@ func findUnitPos(snap contract.WorldSnapshot, id int64) (contract.Vec2, bool) {
 		}
 	}
 	return contract.Vec2{}, false
+}
+
+// txLogName prefixes the transaction log base name with a
+// YYYYMMDD-hhmmss- stamp so every debug run writes its own git-ignored
+// file (user request 2026-12-16: prefix format e.g.
+// 20261216-150512-cnz-tx.log). "off" and "" pass through unchanged; a
+// directory in the given path is preserved around the stamped base.
+func txLogName(p string) string {
+	if p == "" || p == "off" {
+		return p
+	}
+	dir := filepath.Dir(p)
+	base := filepath.Base(p)
+	stamped := time.Now().Format("20060102-150405") + "-" + base
+	if dir == "." || dir == string(filepath.Separator) {
+		return stamped
+	}
+	return filepath.Join(dir, stamped)
 }
