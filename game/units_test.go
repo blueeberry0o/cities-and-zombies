@@ -299,8 +299,8 @@ func TestZombieAggroOverride(t *testing.T) {
 }
 
 // TestUnitDeathIsFinite: units killed by zombie pressure are removed for
-// good — no respawn, ever. 3 adjacent zombies deal 3*UnitDamagePerTick = 6
-// per tick, so a UnitHP = 60 unit dies in exactly 20 ticks.
+// good — no respawn, ever. 8 adjacent zombies deal 8*UnitDamagePerTick = 16
+// per tick, so a UnitHP = 200 unit dies in exactly 13 ticks.
 func TestUnitDeathIsFinite(t *testing.T) {
 	w := NewGame(17)
 	w.DisableWaves()
@@ -311,11 +311,11 @@ func TestUnitDeathIsFinite(t *testing.T) {
 	w.killUnit(0)
 	w.addUnit(60, 75)
 	// 3 zombies adjacent (Chebyshev 1) to the unit deal 3*UnitDamagePerTick
-	// = 6 per tick while the unit deals UnitDamagePerTick = 2 to EACH of
-	// them: the unit dies in ceil(UnitHP / 6) = 10 ticks, before it can
+	// = 16 per tick while the unit deals UnitDamagePerTick = 2 to EACH of
+	// them: the unit dies in ceil(UnitHP / 16) = 13 ticks, before it can
 	// kill any zombie (15 ticks). Unit death is finite and permanent.
 	addZombiesAt(w, []contract.Vec2{
-		{X: 59, Y: 74}, {X: 60, Y: 74}, {X: 61, Y: 74},
+		{X: 59, Y: 74}, {X: 60, Y: 74}, {X: 61, Y: 74}, {X: 59, Y: 75}, {X: 61, Y: 75}, {X: 59, Y: 76}, {X: 60, Y: 76}, {X: 61, Y: 76},
 	})
 	deathTick := int64(-1)
 	for tick := int64(1); tick <= 100; tick++ {
@@ -325,7 +325,7 @@ func TestUnitDeathIsFinite(t *testing.T) {
 			break
 		}
 	}
-	wantDeath := (int(UnitHP) + 3*int(UnitDamagePerTick) - 1) / (3 * int(UnitDamagePerTick))
+	wantDeath := (int(UnitHP) + 8*int(UnitDamagePerTick) - 1) / (8 * int(UnitDamagePerTick))
 	if deathTick != int64(wantDeath) {
 		t.Fatalf("unit died at tick %d, want %d (ceil(UnitHP / (3*UnitDamagePerTick)))", deathTick, wantDeath)
 	}

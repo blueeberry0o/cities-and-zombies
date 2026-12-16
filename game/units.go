@@ -61,9 +61,9 @@ const (
 	// UnitHP is the hit points of one unit. With UnitDamagePerTick = 2,
 	// a unit kills a lone zombie in ZombieHP/UnitDamagePerTick = 15
 	// ticks; exactly ceil(UnitHP / (3*UnitDamagePerTick)) = 3 zombies
-	// adjacent to a unit kill it in 30 ticks. Units are hammers the
+	// adjacent to a unit kill it in 34 ticks (UnitHP 200, playtest-tuned). Units are hammers the
 	// player must position, not immovable walls.
-	UnitHP int32 = 60
+	UnitHP int32 = 200
 )
 
 // placeInitialUnits places the finite starting army at deterministic
