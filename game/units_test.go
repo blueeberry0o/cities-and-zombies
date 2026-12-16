@@ -478,13 +478,15 @@ func TestSingleUnitMoveTo(t *testing.T) {
 func TestChaseRespectsMaxStack(t *testing.T) {
 	w := NewGame(7)
 	w.DisableWaves()
-	// One unit; pile zombies on it from all sides.
+	// One unit; zombies converge on it from spread cells (spawns bypass the
+	// occupancy cap by design — addZombie is a raw hook — so the test seeds
+	// spread cells and lets chase movement enforce the cap).
 	if len(w.unitPos) == 0 {
 		t.Fatal("test world has no units")
 	}
 	u := w.unitPos[0]
 	for i := 0; i < 40; i++ {
-		w.addZombie(int(u.X), int(u.Y))
+		w.addZombie(int(u.X)+1+i%9-4, int(u.Y)+1+i%9-4)
 	}
 	for i := 0; i < 60; i++ {
 		w.Step(nil)

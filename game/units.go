@@ -377,14 +377,25 @@ func (w *World) applyUnitCombat() {
 			w.unitHP[u] -= UnitDamagePerTick
 		}
 	}
-	// 2. Unit -> zombie damage (auto-defend: every zombie in radius).
+	// 2. Unit -> zombie damage (auto-defend, throughput-limited: each
+	// unit attacks ONLY its nearest in-radius zombie per tick — user
+	// decision 2026-12-16: groups die as visible attrition, never one
+	// simultaneous wipe tick). Nearest = Chebyshev; ties break by lowest
+	// zombie index.
 	for u := range w.unitPos {
 		un := w.unitPos[u]
+		best := -1
+		bestD := int32(DefenseRadius) + 1
 		for zi := range w.pos {
 			z := w.pos[zi]
-			if max(absI32(z.X-un.X), absI32(z.Y-un.Y)) <= DefenseRadius {
-				w.zombieHP[zi] -= UnitDamagePerTick
+			d := max(absI32(z.X-un.X), absI32(z.Y-un.Y))
+			if d <= DefenseRadius && d < bestD {
+				bestD = d
+				best = zi
 			}
+		}
+		if best >= 0 {
+			w.zombieHP[best] -= UnitDamagePerTick
 		}
 	}
 	// 3. Deaths: zombies first (index order), then units (index order).
