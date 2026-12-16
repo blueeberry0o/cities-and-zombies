@@ -131,6 +131,40 @@ func TestWallChew(t *testing.T) {
 	t.Logf("zombie breached the box and reached the city at tick %d", arrived)
 }
 
+// TestStackThresholdPersist: stacks of at most stackShuffleThreshold
+// persist on their cell (depth digits read 2..N on the siege ring); a
+// stack deeper than the threshold smears laterally (Story 3 spreading).
+// User change request 2026-12-16: "shuffle only above a threshold".
+func TestStackThresholdPersist(t *testing.T) {
+	ringCell := contract.Vec2{X: 96, Y: 75} // siege ring, adjacent to the city
+	for depth, wantSpread := range map[int]bool{4: false, 5: true} {
+		w := newTestWorld(3)
+		w.DisableUnits()
+		for i := 0; i < depth; i++ {
+			w.addZombie(int(ringCell.X), int(ringCell.Y))
+		}
+		for i := int64(1); i <= 30; i++ {
+			w.Step(nil)
+		}
+		counts := map[contract.Vec2]int{}
+		for _, e := range w.entities[zombieEntityOffset():] {
+			counts[e.Pos]++
+		}
+		maxPer := 0
+		for _, c := range counts {
+			if c > maxPer {
+				maxPer = c
+			}
+		}
+		if wantSpread && maxPer > stackShuffleThreshold {
+			t.Errorf("depth %d: stack persisted (%d on one cell), want smear", depth, maxPer)
+		}
+		if !wantSpread && maxPer != depth {
+			t.Errorf("depth %d: stack smeared to max %d on one cell, want persist", depth, maxPer)
+		}
+	}
+}
+
 // TestSiegeSpreading: zombies spawned stacked on one cell spread across
 // many cells once besieging (user change request 2026-12-15: "not 1 zombie
 // per field but multiple fields"). Occupancy-aware movement shuffles stuck

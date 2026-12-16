@@ -52,6 +52,13 @@ const (
 	// multiple fields"). Raised 4 -> 9 (user change request 2026-12-16:
 	// digits 1-9 read stack depth exactly).
 	maxStack = 9
+
+	// stackShuffleThreshold: lateral shuffle (the Story 3 spreading) fires
+	// only when a cell holds at least this many (as seen pre-decrement), so
+	// small stacks persist and read as depth digits on the ring while big
+	// piles still smear along it (user change request 2026-12-16: "shuffle
+	// only above a threshold").
+	stackShuffleThreshold = 4
 )
 
 // World holds the simulation state. All mutable state lives in flat,
@@ -301,7 +308,7 @@ func (w *World) stepOne(cur contract.Vec2, rot int) contract.Vec2 {
 			bestWall = isWall
 			improved = true
 		}
-		if nd == d && !isWall && w.occ[ni] < maxStack && w.occ[ni] < shOcc && w.occ[int(cur.Y)*Width+int(cur.X)] > 1 {
+		if nd == d && !isWall && w.occ[ni] < maxStack && w.occ[ni] < shOcc && w.occ[int(cur.Y)*Width+int(cur.X)] >= stackShuffleThreshold {
 			shBest = contract.Vec2{X: int32(nx), Y: int32(ny)}
 			shOcc = w.occ[ni]
 			shFound = true
