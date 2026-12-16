@@ -173,6 +173,12 @@ func cellGlyph(c contract.CellState) byte {
 		return '+'
 	case contract.KindTower:
 		return 'T'
+	case contract.KindWall:
+		// Walls get an ASCII glyph in the NO_COLOR path (user report
+		// 2026-12-16: "the walls have no ASCII representation"): 'W'
+		// reads as wall and collides with no other glyph (zombies are
+		// depth digits, units '+', city '#', towers 'T').
+		return 'W'
 	}
 	return ' '
 }

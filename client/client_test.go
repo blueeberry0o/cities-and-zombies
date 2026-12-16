@@ -634,3 +634,29 @@ func TestStatusLineUnknownKindSafety(t *testing.T) {
 		t.Errorf("status line = %q, want %q", status, want)
 	}
 }
+
+// TestWallGlyphNoColor: walls render as 'W' in the NO_COLOR monochrome path
+// (user report 2026-12-16: walls had no ASCII representation).
+func TestWallGlyphNoColor(t *testing.T) {
+	snap := contract.WorldSnapshot{
+		Width:  4,
+		Height: 1,
+		Cells: []contract.CellState{
+			{Kind: contract.KindWall},
+			{Kind: contract.KindEmpty},
+			{Kind: contract.KindTower},
+			{Kind: contract.KindCity, IsCity: true},
+		},
+	}
+	var out bytes.Buffer
+	r := NewANSI(&out)
+	r.Size = TerminalSize{Columns: 4, Rows: 1}
+	r.Color = false
+	if err := r.Render(snap); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if !strings.Contains(frame, "W") {
+		t.Errorf("wall glyph 'W' missing from frame: %q", frame)
+	}
+}
