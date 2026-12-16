@@ -22,6 +22,8 @@ package main
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"os"
 	"os/signal"
 	"strconv"
@@ -40,6 +42,8 @@ const (
 
 func main() {
 	seed := int64(defaultSeed)
+	txlogPath := flag.String("txlog", "cnz-tx.log", "transaction log file path (append-only change log; 'off' disables)")
+	flag.Parse()
 	if len(os.Args) > 1 {
 		if s, err := strconv.ParseInt(os.Args[1], 10, 64); err == nil {
 			seed = s
@@ -56,11 +60,21 @@ func main() {
 	defer RestoreTerminal()
 	startKeyReader()
 
+	// Transaction log (user request 2026-12-16): append-only change log;
+	// a bad path disables logging with a warning rather than exiting.
+	tx, err := client.NewTxLogger(*txlogPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "txlog: open failed:", err, "(continuing with logging off)")
+		tx, _ = client.NewTxLogger("off")
+	}
+	defer tx.Close()
+
 	r := client.NewANSI(os.Stdout)
 	r.Size = client.ProbeTerminalSize(os.Stdout) // zero on non-TTY: draw full grid
 
 	w := game.NewGame(seed)
 	input := client.NewInputState(game.Width, game.Height)
+	var prevSnap contract.WorldSnapshot
 	ticker := time.NewTicker(frameInterval)
 	defer ticker.Stop()
 
@@ -75,6 +89,11 @@ func main() {
 			// non-blocking, so move-to keys are never swallowed.
 			cmds, restart := input.Feed(pollKeys())
 			snap := w.Step(cmds)
+			// Transaction log (user request 2026-12-16): record the
+			// changes between consecutive snapshots; restarts reset the
+			// baseline so a new run diffs against nothing.
+			tx.Log(prevSnap, snap)
+			prevSnap = snap
 
 			// Mirror the client-side cursor into the renderer (nil =
 			// move-to mode off). The cursor lives in client.InputState,
@@ -103,6 +122,7 @@ func main() {
 			if restart {
 				w = game.NewGame(seed)
 				input.ResetCursor()
+				prevSnap = contract.WorldSnapshot{}
 			}
 		}
 	}
