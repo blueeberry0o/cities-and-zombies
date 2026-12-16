@@ -69,7 +69,7 @@ func TestGameOverBannerRenders(t *testing.T) {
 	// summary, prompt (the renderer writes "\n\nGAME OVER\n...\n...").
 	wantLines := []string{
 		wantStatusLine(h),
-		"keys: 0-4 select | WASD target | Enter send | Esc clear",
+		"keys: 0-4 select | WASD target | Enter send | Esc clear | b/t build",
 		"",
 		"GAME OVER",
 		fmt.Sprintf("waves survived: %d | kills: %d | score: %d", h.wave, h.kills, h.score),
@@ -117,7 +117,7 @@ func TestNoGameOverBanner(t *testing.T) {
 			t.Errorf("frame contains %q while GameOver=false", unwanted)
 		}
 	}
-	if !strings.HasSuffix(frame, "keys: 0-4 select | WASD target | Enter send | Esc clear"+"\x1b[0m\x1b[?25h") {
+	if !strings.HasSuffix(frame, "keys: 0-4 select | WASD target | Enter send | Esc clear | b/t build"+"\x1b[0m\x1b[?25h") {
 		t.Error("frame must end with keymap hint, reset + cursor show")
 	}
 }

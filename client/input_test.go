@@ -303,7 +303,7 @@ func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
 			if n := countRuns(strings.Join(grid, "\n"), "+"); n != 0 {
 				t.Errorf("grid '+' glyphs = %d, want 0 (the cursor no longer stamps '+')", n)
 			}
-			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear"
+			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear | b/t build"
 			if lines[5] != wantStatusLine(hudSnapshot{tick: 1}) || lines[6] != wantHint {
 				t.Errorf("status/hint tail = %q, %q", lines[5], lines[6])
 			}
@@ -740,7 +740,7 @@ func TestRendererTowerColorDistinct(t *testing.T) {
 // carries the " [build:wall]" / " [build:tower]" suffix (one line, plain
 // text); with none, the hint is unchanged.
 func TestRendererHintLineShowsBuildMode(t *testing.T) {
-	baseHint := "keys: 0-4 select | WASD target | Enter send | Esc clear"
+	baseHint := "keys: 0-4 select | WASD target | Enter send | Esc clear | b/t build"
 	for _, tc := range []struct {
 		mode BuildMode
 		want string
