@@ -108,7 +108,7 @@ func main() {
 			// The sim is deterministic given (seed, input), so per-tick
 			// diffs stay out of the file and are reproducible on demand.
 			if tx != nil {
-				tx.Header(seed, snap)
+				tx.Header(seed, *waveGrowthFlag, snap)
 				if len(keys) > 0 || len(cmds) > 0 || restart {
 					tx.Input(snap.Tick, describeKeys(keys), describeCmds(cmds), restart)
 				}

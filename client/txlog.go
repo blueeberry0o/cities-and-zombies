@@ -56,16 +56,18 @@ func (t *TxLogger) Close() error {
 	return nil
 }
 
-// Header writes the one-time reproducibility header: seed, grid size and
-// the city bounding rect ("x0,y0,w,h", "-" when no city cell exists).
+// Header writes the one-time reproducibility header: seed, wave growth
+// factor, grid size and the city bounding rect ("x0,y0,w,h", "-" when no
+// city cell exists). The growth factor is part of run recreation: wave
+// sizes depend on it, so a replay needs it (user request 2026-12-16).
 // Calling it more than once writes nothing further.
-func (t *TxLogger) Header(seed int64, snap contract.WorldSnapshot) {
+func (t *TxLogger) Header(seed int64, growth float64, snap contract.WorldSnapshot) {
 	if t.disabled || t.headerDone {
 		return
 	}
 	t.headerDone = true
-	fmt.Fprintf(t.w, "# seed=%d grid=%dx%d city=%s\n",
-		seed, snap.Width, snap.Height, cityRectString(snap))
+	fmt.Fprintf(t.w, "# seed=%d growth=%g grid=%dx%d city=%s\n",
+		seed, growth, snap.Width, snap.Height, cityRectString(snap))
 	_ = t.w.Flush()
 }
 
