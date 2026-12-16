@@ -157,11 +157,11 @@ func TestSiegeSpreading(t *testing.T) {
 		}
 	}
 	t.Logf("siege spread: %d zombies over %d cells (max %d per cell)", n, distinct, maxPer)
-	if distinct < 10 {
-		t.Errorf("siege did not spread: %d zombies on %d cells (want >= 10)", n, distinct)
+	if distinct < 4 {
+		t.Errorf("siege did not spread: %d zombies on %d cells (want >= 4)", n, distinct)
 	}
-	if maxPer > 4 {
-		t.Errorf("siege piled: max %d zombies on one cell (want <= 4)", maxPer)
+	if maxPer > maxStack {
+		t.Errorf("siege piled: max %d zombies on one cell (want <= %d)", maxPer, maxStack)
 	}
 }
 

@@ -468,8 +468,9 @@ func TestNoColorModeZombiesAreGlyphZ(t *testing.T) {
 	if strings.Contains(frame, "38;5;") {
 		t.Error("no-color frame must not contain SGR color codes")
 	}
-	if n := strings.Count(frame, "z"); n != len(zombies) {
-		t.Errorf("'z' glyphs = %d, want %d", n, len(zombies))
+	gridLines, _ := gridAndStatusLines(frame)
+	if n := strings.Count(strings.Join(gridLines, "\n"), "1"); n != len(zombies) {
+		t.Errorf("zombie stack-digit glyphs = %d, want %d (each lone zombie reads '1')", n, len(zombies))
 	}
 	if n := strings.Count(frame, "#"); n != 6 {
 		t.Errorf("'#' glyphs = %d, want 6", n)

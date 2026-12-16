@@ -49,8 +49,9 @@ const (
 	// zombie shuffles laterally toward a same-distance cell below the cap,
 	// so a piled group spreads over many fields instead of one
 	// (user change request 2026-12-15: "not 1 zombie per field but
-	// multiple fields").
-	maxStack = 4
+	// multiple fields"). Raised 4 -> 9 (user change request 2026-12-16:
+	// digits 1-9 read stack depth exactly).
+	maxStack = 9
 )
 
 // World holds the simulation state. All mutable state lives in flat,

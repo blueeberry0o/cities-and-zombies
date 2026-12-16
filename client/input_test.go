@@ -203,8 +203,9 @@ func TestNoColorModeUnitsAreGlyphPlus(t *testing.T) {
 	if n := countRuns(frame, "+"); n != len(units) {
 		t.Errorf("'+' glyphs = %d, want %d", n, len(units))
 	}
-	if n := countRuns(frame, "z"); n != len(zombies) {
-		t.Errorf("'z' glyphs = %d, want %d", n, len(zombies))
+	gridLines, _ := gridAndStatusLines(frame)
+	if n := countRuns(strings.Join(gridLines, "\n"), "1"); n != len(zombies) {
+		t.Errorf("zombie stack-digit glyphs = %d, want %d (each lone zombie reads '1')", n, len(zombies))
 	}
 	if n := countRuns(frame, "#"); n != 3*2 {
 		t.Errorf("'#' glyphs = %d, want 6", n)
@@ -438,9 +439,9 @@ func TestANSISelectedUnitHighlight(t *testing.T) {
 }
 
 // TestNoColorModeZombieStackDepthGlyphs: in no-color mode the zombie glyph
-// encodes stack depth (user change request 2026-12-16, option "fully
-// graduated"): 1='z', 2='Z', 3='w', 4+='W'. Depth is derived from the
-// entity log per frame.
+// is the decimal DIGIT of the stack depth (user change request
+// 2026-12-16: digits 1-9, cap 9). Depth is derived from the entity log
+// per frame.
 func TestNoColorModeZombieStackDepthGlyphs(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	const w, h = 10, 5
@@ -471,7 +472,7 @@ func TestNoColorModeZombieStackDepthGlyphs(t *testing.T) {
 	frame := out.String()
 	grid := strings.Split(stripEscapes(frame), "\n")[:h]
 	glyphs := strings.Join(grid, "\n")
-	for depth, want := range map[int]byte{1: 'z', 2: 'Z', 3: 'w', 4: 'W'} {
+	for depth, want := range map[int]byte{1: '1', 2: '2', 3: '3', 4: '4'} {
 		if n := bytes.Count([]byte(glyphs), []byte{want}); n != 1 {
 			t.Errorf("depth %d glyph %q appears %d times, want 1", depth, want, n)
 		}

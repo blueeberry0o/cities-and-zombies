@@ -161,20 +161,18 @@ func cellGlyph(c contract.CellState) byte {
 }
 
 // zombieStackGlyph maps a zombie stack depth (number of zombie entities
-// on one cell) to its no-color glyph: 1='z', 2='Z', 3='w', 4+='W'
-// (occupancy caps stacks at maxStack=4; anything beyond still reads 'W').
-// The graduated alphabet makes stack pressure visible without color.
+// on one cell) to its no-color glyph: the DECIMAL DIGIT of the depth
+// ('1'..'9'), clamped at the occupancy cap (maxStack=9). Digits read
+// stack depth exactly and make pressure visible without color
+// (user change request 2026-12-16).
 func zombieStackGlyph(depth int) byte {
-	switch {
-	case depth <= 1:
-		return 'z'
-	case depth == 2:
-		return 'Z'
-	case depth == 3:
-		return 'w'
-	default:
-		return 'W'
+	if depth < 1 {
+		return '1'
 	}
+	if depth > 9 {
+		return '9'
+	}
+	return byte('0' + depth)
 }
 
 // Render writes one full frame: hide cursor, home + clear, draw every
