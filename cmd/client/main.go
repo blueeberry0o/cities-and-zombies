@@ -81,6 +81,7 @@ func main() {
 			// client-side only — the simulation never sees it.
 			cur := input.CursorPos()
 			r.Cursor = &cur
+			r.Debug = input.DebugEnabled()
 			// Cycle-selection wiring (user request): feed the live unit-ID list
 			// (simulation order) into the input state machine; mirror the selected
 			// unit's position into the renderer for highlight.

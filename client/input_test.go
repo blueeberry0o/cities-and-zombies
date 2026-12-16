@@ -303,7 +303,7 @@ func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
 			if n := countRuns(strings.Join(grid, "\n"), "+"); n != 0 {
 				t.Errorf("grid '+' glyphs = %d, want 0 (the cursor no longer stamps '+')", n)
 			}
-			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear"
+			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear | g debug"
 			if lines[5] != wantStatusLine(hudSnapshot{tick: 1}) || lines[6] != wantHint {
 				t.Errorf("status/hint tail = %q, %q", lines[5], lines[6])
 			}
@@ -476,5 +476,47 @@ func TestNoColorModeZombieStackDepthGlyphs(t *testing.T) {
 		if n := bytes.Count([]byte(glyphs), []byte{want}); n != 1 {
 			t.Errorf("depth %d glyph %q appears %d times, want 1", depth, want, n)
 		}
+	}
+}
+
+// TestDebugToggleAndLine: the 'g' hotkey toggles the verification line
+// (user request 2026-12-16: debug option to check stack semantics during
+// playtesting): Feed toggles DebugEnabled; the renderer draws the depth
+// histogram + cursor-cell depth line while it is on.
+func TestDebugToggleAndLine(t *testing.T) {
+	st := NewInputState(10, 5)
+	st.SetUnits([]int64{7})
+	if st.DebugEnabled() {
+		t.Fatal("debug must start off")
+	}
+	st.Feed([]byte{'g'})
+	if !st.DebugEnabled() {
+		t.Fatal("'g' must enable the debug line")
+	}
+	st.Feed([]byte{'g'})
+	if st.DebugEnabled() {
+		t.Fatal("'g' must toggle the debug line back off")
+	}
+	st.Feed([]byte{'g'})
+	var out bytes.Buffer
+	r := NewANSI(&out)
+	r.Debug = st.DebugEnabled()
+	s := snapshotWithZombies(10, 5, 3, 1, 3, 2, []contract.Vec2{{X: 0, Y: 0}})
+	// The histogram reads the ENTITY log (stack depth), so the fixture
+	// needs entity views too, not just cell stamps.
+	for i, z := range []contract.Vec2{{X: 0, Y: 0}} {
+		s.Entities = append(s.Entities, contract.EntityView{
+			ID: int64(i), Kind: contract.KindZombie, Pos: z,
+		})
+	}
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if !strings.Contains(frame, "debug: hist") || !strings.Contains(frame, "cursor cell depth") {
+		t.Errorf("debug line missing from frame: %q", frame)
+	}
+	if !strings.Contains(frame, "1:1") {
+		t.Errorf("debug histogram missing the lone-zombie cell: %q", frame)
 	}
 }

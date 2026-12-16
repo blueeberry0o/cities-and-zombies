@@ -117,6 +117,7 @@ Legend: **[ASK]** = only the designer can decide · **[ASSUME]** = safe default 
 | 22 | Zombie stack depth in no-color mode: graduated glyph alphabet z/Z/w/W for depths 1-4 (occupancy cap 4), derived from the entity log per frame — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 | 23 | Zombie stack depth in no-color mode reads as decimal digits 1-9 (occupancy cap maxStack raised 4 -> 9 so the digits cover every stack) — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 | 24 | Lateral shuffle fires only when a cell holds >= stackShuffleThreshold (4) zombies as seen pre-decrement: stacks <= 4 persist and read as depth digits on the siege ring; deeper piles still smear (Story 3 spreading preserved for big piles) — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
+| 25 | Debug verification line toggled by g: zombie stack-depth histogram over visible cells + the cursor cell's own depth, so stack semantics can be checked against glyphs during playtesting — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 
 ## RTS Consequences (design fallout from the RTS decision)
 

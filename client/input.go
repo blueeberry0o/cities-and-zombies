@@ -5,6 +5,8 @@
 // commands plus whether a restart was requested.
 //
 // Key map (user-directed, 2026-12-16):
+//   - 'g'                toggle the debug line (stack-depth histogram +
+//     cursor-cell depth) for playtest verification
 //   - '0'                clear the selection (group command: every unit)
 //   - '1'..'4'           select the n-th unit (simulation order)
 //   - WASD / arrows      move the target cursor (always; clamped to grid)
@@ -58,6 +60,11 @@ type InputState struct {
 	// Both are client-side planning state the simulation never sees.
 	units    []int64
 	selected int64
+	// debug toggles the verification line (the 'g' hotkey): the renderer
+	// draws the zombie stack-depth histogram and the cursor cell's depth
+	// so a playtester can check what the simulation holds under the
+	// cursor against what the grid glyphs show.
+	debug bool
 }
 
 // NewInputState returns an input state machine clamped to a w×h grid, with
@@ -105,6 +112,9 @@ func (s *InputState) SetUnits(ids []int64) {
 // (group command). cmd/client reads it each frame to highlight the unit and
 // tag the move-to command.
 func (s *InputState) SelectedID() int64 { return s.selected }
+
+// DebugEnabled reports whether the 'g' hotkey has the verification line on.
+func (s *InputState) DebugEnabled() bool { return s.debug }
 
 // hasUnit reports whether id is in the live unit list.
 func (s *InputState) hasUnit(id int64) bool {
@@ -171,6 +181,8 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 		switch {
 		case b >= '0' && b <= '4':
 			s.selectDigit(b)
+		case b == 'g':
+			s.debug = !s.debug
 		case b == 'w', b == 'a', b == 's', b == 'd':
 			s.moveCursor(keyVec(b))
 		case b == 'A', b == 'B', b == 'C', b == 'D':

@@ -95,6 +95,11 @@ type ANSI struct {
 	// Selected is the cycle-selected unit's grid position, or nil when no
 	// unit is selected (TAB cycles; cmd/client mirrors it each frame).
 	Selected *contract.Vec2
+	// Debug toggles the verification line (the 'g' hotkey): a plain-text
+	// line trailing the hint with the zombie stack-depth histogram and
+	// the cursor cell's depth, so stack semantics can be checked against
+	// the glyphs during playtesting.
+	Debug bool
 	// buf is the per-frame scratch buffer; frames are composed in it and
 	// written to w in a single Write (one syscall per frame, DESIGN.md §4).
 	buf bytes.Buffer
@@ -285,7 +290,27 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 		snapshot.CityHP, snapshot.CityMaxHP, snapshot.Score)
 	// Keymap hint (user-directed key flow): plain text, extra output below
 	// the grid — never part of it. Always shown: the key map never changes.
-	b.WriteString("\nkeys: 0-4 select | WASD target | Enter send | Esc clear")
+	b.WriteString("\nkeys: 0-4 select | WASD target | Enter send | Esc clear | g debug")
+	if a.Debug {
+		// Verification line (user request 2026-12-16): stack-depth
+		// histogram over the visible zombie cells plus the cursor cell's
+		// own depth, so a playtester can check sim truth against glyphs.
+		hist := map[int]int{}
+		for _, d := range zDepth {
+			hist[d]++
+		}
+		b.WriteString("\ndebug: hist")
+		for depth := 1; depth <= 9; depth++ {
+			if n := hist[depth]; n > 0 {
+				fmt.Fprintf(b, " %d:%d", depth, n)
+			}
+		}
+		cursorDepth := 0
+		if a.Cursor != nil {
+			cursorDepth = zDepth[int(a.Cursor.Y)*int(snapshot.Width)+int(a.Cursor.X)]
+		}
+		fmt.Fprintf(b, " | cursor cell depth %d", cursorDepth)
+	}
 
 	// Game-over screen (Story 4): plain-text banner trailing the status
 	// line, same uncolored treatment. The frozen world stays visible above
