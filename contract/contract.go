@@ -53,6 +53,7 @@ const (
 	CmdAttack
 	CmdBuild
 	CmdSelect
+	CmdBuildTower
 )
 
 // EntityView is a read-only projection of one entity for rendering. The sim
@@ -101,9 +102,11 @@ type WorldSnapshot struct {
 // CellState is the static-grid layer under moving entities: terrain and
 // structures that occupy cells. Moving entities appear only in Entities.
 type CellState struct {
-	Kind   Kind  // KindZero value is empty ground
-	WallHP int32 // meaningful only when Kind == KindWall
-	IsCity bool  // true = city cluster cell
+	Kind Kind // KindZero value is empty ground
+	// WallHP carries structure hit points: meaningful when Kind == KindWall
+	// or Kind == KindTower (Story 6 reuses the field as structure HP).
+	WallHP int32
+	IsCity bool // true = city cluster cell
 }
 
 // Game is the contract the simulation must satisfy and the client programs
