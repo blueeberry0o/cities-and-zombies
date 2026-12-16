@@ -140,6 +140,12 @@ func Expand(r io.Reader, w io.Writer) error {
 		}
 	}
 	segs = append(segs, cur)
+	// The end line carries the run's final tick: the replay must cover every
+	// tick up to it, not just ticks that carry input (user log
+	// 20261216-223742: input stops at tick 481, the run ends at 1605).
+	if endLine != nil && len(segs) > 0 && endLine.tick > segs[len(segs)-1].max {
+		segs[len(segs)-1].max = endLine.tick
+	}
 
 	sh := game.NewStateHasher(game.Width, game.Height)
 	var last contract.WorldSnapshot

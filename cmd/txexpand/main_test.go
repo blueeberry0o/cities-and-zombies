@@ -131,3 +131,38 @@ func TestParseInputLineNewFormat(t *testing.T) {
 		t.Fatalf("legacy keys line did not parse: %+v", ev)
 	}
 }
+
+// TestExpandCoversToEndTick: the replay must cover every tick up to the end
+// line's tick, not just ticks that carry input (user log 20261216-223742:
+// input stops at tick 481, the run ends at 1605 — the old range stopped at
+// the last input tick and mismatched the state hash).
+func TestExpandCoversToEndTick(t *testing.T) {
+	// Replay the fixture run (input at tick 100, run ends at 300) to compute
+	// the true chain digest.
+	w := game.NewGame(42)
+	w.SetWaveGrowth(2.0)
+	sh := game.NewStateHasher(game.Width, game.Height)
+	var last contract.WorldSnapshot
+	for tick := int64(1); tick <= 300; tick++ {
+		var cmds []contract.Command
+		if tick == 100 {
+			cmds = []contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 1, Y: 0}}}
+		}
+		snap := w.Step(cmds)
+		sh.Add(snap.Tick, snap)
+		last = snap
+	}
+	endLine := fmt.Sprintf("# end seed=42 growth=2 tick=%d cityHP=%d cityMaxHP=%d alive=%d kills=%d score=%d wave=%d units=%d hash=%s reason=ctrl-c",
+		last.Tick, last.CityHP, last.CityMaxHP, last.AliveZombies, last.Kills, last.Score, last.Wave, 4, sh.Hex())
+	in := "# start seed=42 growth=2 grid=200x150 city=97,73,7,5\n" +
+		"input tick=100 cmd=move source=(0,0) target=(1,0)\n" + endLine + "\n"
+
+	var out strings.Builder
+	if err := Expand(strings.NewReader(in), &out); err != nil {
+		t.Fatalf("Expand: %v", out.String())
+	}
+	// Waves 2 and 3 fire at ticks 200 and 300: past the last input tick.
+	if !strings.Contains(out.String(), "wave 2") || !strings.Contains(out.String(), "wave 3") {
+		t.Fatalf("expanded trace missing waves 2/3 past the input tick: %q", out.String())
+	}
+}
