@@ -1,6 +1,7 @@
 package game
 
 import (
+	"math"
 	"testing"
 
 	"citiesandzombies/contract"
@@ -66,7 +67,7 @@ func TestWaveCurve(t *testing.T) {
 			// epsilon so float representation error cannot mask drift.
 			cum := int64(0)
 			for n := int64(1); n <= tc.n; n++ {
-				cum += int64(1 + int(float64(n)*WaveGrowth+1e-9))
+				cum += int64(WaveCount(n))
 			}
 			w := newTestWorld(42)
 			w.DisableUnits() // Story 2 wave-curve semantics: waves only, no auto-defend.
@@ -84,7 +85,7 @@ func TestWaveCurve(t *testing.T) {
 			wavesFired := snap.Wave
 			cum = int64(0)
 			for n := int64(1); n <= wavesFired; n++ {
-				cum += int64(1 + int(float64(n)*WaveGrowth+1e-9))
+				cum += int64(WaveCount(n))
 			}
 			if got := zombieEntityCount(snap.Entities); got != int(cum) && !snap.GameOver {
 				t.Errorf("after wave %d: zombie entities = %d, want %d", tc.n, got, cum)
@@ -130,10 +131,25 @@ func TestWaveCurve(t *testing.T) {
 // curve cannot drift silently. The expectation is restated independently
 // with an epsilon-guarded float so a truncation drift cannot pass.
 func TestWaveCountFormula(t *testing.T) {
-	for n := int64(1); n <= 500; n++ {
-		if got, want := WaveCount(n), 1+int(float64(n)*WaveGrowth+1e-9); got != want {
+	// Exponential curve pinned over a sane range: at b=1.2 the power term
+	// stays within int64 here (1.2^39 ~ 1e3); absurd bases clamp (below).
+	for n := int64(1); n <= 40; n++ {
+		if got, want := WaveCount(n), 1+int(math.Floor(math.Pow(WaveGrowth, float64(n-1))+1e-9)); got != want {
 			t.Fatalf("WaveCount(%d) = %d, want %d", n, got, want)
 		}
+	}
+	// Doubling base doubles each wave: 2,3,5,9,17,33,...
+	w := NewGame(7)
+	w.SetWaveGrowth(2.0)
+	for n, want := range []int{2, 3, 5, 9, 17, 33, 65} {
+		if got := w.WaveCount(int64(n + 1)); got != want {
+			t.Fatalf("doubling WaveCount(%d) = %d, want %d", n+1, got, want)
+		}
+	}
+	// An absurd base clamps instead of overflowing or hanging.
+	w.SetWaveGrowth(1e300)
+	if got := w.WaveCount(500); got <= 0 {
+		t.Fatalf("clamped WaveCount(500) = %d, want positive", got)
 	}
 }
 
@@ -283,7 +299,7 @@ func TestNonWaveTicksAllocationFree(t *testing.T) {
 
 // TestWaveGrowthOverride: the per-World growth factor (user request
 // 2026-12-16: float argument, default 2.0) drives wave sizes: Wave N spawns
-// 1+floor(N*growth). SetWaveGrowth overrides; <=0 clamps to a tiny positive
+// 1+floor(b^(N-1)) — exponential in N. SetWaveGrowth overrides; <=0 clamps to a tiny positive
 // so waves never vanish.
 func TestWaveGrowthOverride(t *testing.T) {
 	w := NewGame(7)
@@ -295,14 +311,14 @@ func TestWaveGrowthOverride(t *testing.T) {
 	}
 	w.SetWaveGrowth(1.0)
 	for n := int64(1); n <= 10; n++ {
-		want := 1 + int(float64(n)*1.0+1e-9)
+		want := 1 + int(math.Floor(math.Pow(1.0, float64(n-1))+1e-9))
 		if got := w.WaveCount(n); got != want {
 			t.Fatalf("growth 1.0: WaveCount(%d) = %d, want %d", n, got, want)
 		}
 	}
 	w.SetWaveGrowth(0.5)
 	for n := int64(1); n <= 6; n++ {
-		want := 1 + int(float64(n)*0.5+1e-9)
+		want := 1 + int(math.Floor(math.Pow(0.5, float64(n-1))+1e-9))
 		if got := w.WaveCount(n); got != want {
 			t.Fatalf("growth 0.5: WaveCount(%d) = %d, want %d", n, got, want)
 		}

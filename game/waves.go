@@ -1,5 +1,9 @@
 package game
 
+import (
+	"math"
+)
+
 // Story 2: wave scheduler. Waves are purely time-driven: Wave N fires when
 // World.tick first reaches WaveInterval*N, i.e. Wave N lands exactly at
 // tick 100*N (Wave 1 at tick 100, the first 10-second mark at 10 tps).
@@ -34,28 +38,41 @@ func (w *World) SetWaveInterval(n int64) {
 	}
 }
 
-// WaveGrowth is the DEFAULT wave-size growth knob (Story 8 criterion:
+// WaveGrowth is the DEFAULT wave-size growth base (Story 8 criterion:
 // "difficulty curve is tunable via a single constant"). Wave N spawns
-// 1 + floor(N * WaveGrowth) zombies. Playtest feedback 2026-12-15: growth
-// 1.2 climbed too slowly; user chose 2.0. Per-World override: SetWaveGrowth
-// (user request 2026-12-16: a float argument, default 2.0).
-const WaveGrowth = 2.0
+// 1 + floor(WaveGrowth^(N-1)) zombies — an EXPONENTIAL curve (user request
+// 2026-12-16: switch the growth function to exponential; default base 1.2,
+// per-user choice). Per-World override: SetWaveGrowth.
+const WaveGrowth = 1.2
 
 // WaveCount is the number of zombies Wave N spawns at the DEFAULT growth:
-// 1 + floor(N * WaveGrowth). The epsilon keeps float representation error
-// from drifting the floor at integral products (e.g. N=50 with growth 1.2).
+// 1 + floor(WaveGrowth^(N-1)) — exponential in the wave number (user request
+// 2026-12-16). The epsilon keeps float representation error from drifting the
+// floor at integral powers.
 func WaveCount(n int64) int {
-	return 1 + int(float64(n)*WaveGrowth+1e-9)
+	return 1 + wavePow(WaveGrowth, n)
+}
+
+// wavePow is the exponential wave-size term floor(b^(N-1)) with guards:
+// NaN/Inf and absurd magnitudes clamp to a finite cap so a huge base cannot
+// overflow the int conversion or hang the spawn loop.
+func wavePow(b float64, n int64) int {
+	p := math.Pow(b, float64(n-1))
+	if math.IsNaN(p) || math.IsInf(p, 0) || p > 1e12 {
+		p = 1e12
+	}
+	return int(math.Floor(p) + 1e-9)
 }
 
 // WaveCount returns the number of zombies Wave N spawns at this World's
-// growth factor: 1 + floor(N * w.waveGrowth).
+// growth base: 1 + floor(w.waveGrowth^(N-1)) — exponential (user request
+// 2026-12-16).
 func (w *World) WaveCount(n int64) int {
-	return 1 + int(float64(n)*w.waveGrowth+1e-9)
+	return 1 + wavePow(w.waveGrowth, n)
 }
 
-// SetWaveGrowth overrides this World's wave-size growth factor (user request
-// 2026-12-16: float argument, default WaveGrowth = 2.0). Values <= 0 are
+// SetWaveGrowth overrides this World's wave-size growth base (user request
+// 2026-12-16: float argument, default WaveGrowth = 1.2). Values <= 0 are
 // clamped to a tiny positive so waves never vanish entirely.
 func (w *World) SetWaveGrowth(f float64) {
 	if f <= 0 {

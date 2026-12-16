@@ -48,7 +48,7 @@ func main() {
 	seed := int64(defaultSeed)
 	txlogPath := flag.String("txlog", "cnz-tx.log", "transaction log base name (written only with -debug; base is auto-prefixed YYYYMMDD-hhmmss- per run; 'off' disables)")
 	debugFlag := flag.Bool("debug", false, "debug mode: write the transaction log and draw the verification line; decided once at startup, zero per-tick cost when off")
-	waveGrowthFlag := flag.Float64("wavegrowth", game.WaveGrowth, "wave-size growth factor: Wave N spawns 1+floor(N*value) zombies (default 2.0)")
+	waveGrowthFlag := flag.Float64("wavegrowth", game.WaveGrowth, "wave-size growth base: Wave N spawns 1+floor(value^(N-1)) zombies, exponential in N (default 1.2)")
 	waveIntervalFlag := flag.Int64("waveinterval", game.WaveInterval, "ticks between waves: Wave N lands at tick N*value (default 100)")
 	flag.Parse()
 	if len(os.Args) > 1 {
