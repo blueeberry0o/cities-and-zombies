@@ -377,16 +377,29 @@ func (w *World) applyUnitCombat() {
 			w.unitHP[u] -= UnitDamagePerTick
 		}
 	}
-	// 2. Unit -> zombie damage (auto-defend, throughput-limited: each
-	// unit attacks ONLY its nearest in-radius zombie per tick — user
-	// decision 2026-12-16: groups die as visible attrition, never one
-	// simultaneous wipe tick). Nearest = Chebyshev; ties break by lowest
-	// zombie index.
+	// 2. Unit -> zombie damage (auto-defend, throughput-limited AND
+	// target-spread: each unit attacks ONLY its nearest in-radius zombie
+	// per tick, and units take DIFFERENT targets when the pile allows
+	// (user request 2026-12-16: "make sure that my units take different
+	// targets, so that the max number of kills per tick is reached").
+	// Focus-all-on-one wastes nothing but idles the other units' damage;
+	// distinct targets apply every unit's full damage stream with no
+	// overkill overlap, maximising kills per tick. Nearest = Chebyshev;
+	// ties break by lowest zombie index; claim order = unit index order.
+	if len(w.combatClaim) < len(w.pos) {
+		w.combatClaim = make([]bool, len(w.pos))
+	}
+	for i := range w.combatClaim {
+		w.combatClaim[i] = false
+	}
 	for u := range w.unitPos {
 		un := w.unitPos[u]
 		best := -1
 		bestD := int32(DefenseRadius) + 1
 		for zi := range w.pos {
+			if w.combatClaim[zi] {
+				continue
+			}
 			z := w.pos[zi]
 			d := max(absI32(z.X-un.X), absI32(z.Y-un.Y))
 			if d <= DefenseRadius && d < bestD {
@@ -395,6 +408,7 @@ func (w *World) applyUnitCombat() {
 			}
 		}
 		if best >= 0 {
+			w.combatClaim[best] = true
 			w.zombieHP[best] -= UnitDamagePerTick
 		}
 	}

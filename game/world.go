@@ -68,6 +68,11 @@ type World struct {
 	// 2026-12-16: float argument; default WaveGrowth = 2.0; override via
 	// SetWaveGrowth).
 	waveGrowth float64
+	// combatClaim marks zombies already claimed as a unit's target this
+	// tick so units take DIFFERENT targets when the pile allows (user
+	// request 2026-12-16: max kills per tick). Reused in place, no per-tick
+	// allocation once grown.
+	combatClaim []bool
 	// cellBufs/entBufs are the ping-pong snapshot buffers (see package doc).
 	// entLog is the append-only entity source of truth; each tick copies it
 	// into the working buffer so published snapshots stay stable per contract.

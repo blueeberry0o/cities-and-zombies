@@ -497,3 +497,28 @@ func TestChaseRespectsMaxStack(t *testing.T) {
 		}
 	}
 }
+
+// TestUnitTargetsSpread: units take DIFFERENT targets when the pile allows
+// (user request 2026-12-16: max kills per tick): with 4 units and 8 zombies
+// in radius, exactly 4 distinct zombies take damage on the first combat tick.
+func TestUnitTargetsSpread(t *testing.T) {
+	w := NewGame(7)
+	w.DisableWaves()
+	if len(w.unitPos) < 4 {
+		t.Fatalf("test world has %d units, want 4", len(w.unitPos))
+	}
+	// 8 zombies on a row within DefenseRadius of every unit.
+	for i := 0; i < 8; i++ {
+		w.addZombie(97+i, 80)
+	}
+	w.Step(nil)
+	hurt := 0
+	for _, hp := range w.zombieHP {
+		if hp == ZombieHP-UnitDamagePerTick {
+			hurt++
+		}
+	}
+	if hurt != 4 {
+		t.Fatalf("zombies hurt after 1 tick = %d, want 4 distinct targets", hurt)
+	}
+}
