@@ -1,60 +1,44 @@
-// input.go — Story 5 keyboard command state machine: select all / move-to
-// cursor. It is PURE: no I/O, no goroutines, no clock. The caller (cmd/client)
-// owns the raw stdin reader (cmd/client/keyinput.go) and feeds it raw byte
-// chunks here; Feed consumes them and returns the resulting mode change plus
-// the contract commands to pass to the simulation's Step.
+// input.go — Story 5 keyboard command state machine: unit selection and
+// target placement. It is PURE: no I/O, no goroutines, no clock. The caller
+// (cmd/client) owns the raw stdin reader (cmd/client/keyinput.go) and feeds
+// it raw byte chunks here; Feed consumes them and returns the resulting
+// commands plus whether a restart was requested.
 //
-// The move-to CURSOR lives here, client-side only: InputState.Cursor is
-// presentation/planning state the simulation never sees. Confirming the cursor
-// produces a contract.Command{Type: CmdMoveTo, Entity: 0} — the group command
-// game/world.go:Step applies to every unit. No selection state exists: the v1
-// selection model is "select all" (DESIGN.md RTS consequences: group-level
-// commands only, no unit types to select among yet), and there is nothing to
-// remember between modes — move-to mode is entered fresh from the cursor's
-// last position.
+// Key map (user-directed, 2026-12-16):
+//   - '0'                clear the selection (group command: every unit)
+//   - '1'..'4'           select the n-th unit (simulation order)
+//   - WASD / arrows      move the target cursor (always; clamped to grid)
+//   - Enter (CR or LF)   send the move-to command at the cursor for the
+//     selection (group when nothing is selected)
+//   - Esc (0x1b alone)   clear the selection
+//   - game over screen: any printable byte or Enter restarts the run
+//     (Story 4 behavior, preserved)
 //
-// Key map (Story 5):
-//   - 'm'                enter move-to mode (from normal play)
-//   - '0'..'4'           selection: 0 = group command, 1-4 pick unit n
-//   - arrows / WASD      move the cursor (move-to mode), clamped to the grid
-//   - Enter (CR or LF)   confirm: CmdMoveTo at the cursor; Entity 0 = group,
-//     Entity <id> moves only the digit-selected unit
-//   - Esc (0x1b alone)   cancel move-to mode; in normal play clear selection; also starts an escape
-//     sequence (arrow keys are ESC [ A/B/C/D). A lone Esc that arrives as
-//     its own chunk cancels; arrow sequences arrive atomically under raw
-//     mode (one stdin read), so no cross-chunk sequence state is needed.
-//   - game over, in NORMAL mode: any printable byte or Enter restarts the
-//     run (Story 4 behavior, preserved); Esc, arrow sequences, and control
-//     bytes are ignored.
+// There is no mode and no mouse: selection, targeting and confirmation are
+// three plain key classes, and the cursor is client-side planning state the
+// simulation never sees. Confirming produces contract.Command{Type:
+// CmdMoveTo, Entity: <selected>}: Entity 0 is the group command
+// (game/world.go:Step applies it to every unit), a non-zero Entity moves
+// only that unit. SetUnits mirrors the live unit list each frame and prunes
+// a selection whose unit died.
 package client
 
 import "citiesandzombies/contract"
 
 // Key byte constants: the raw-mode byte values the state machine reacts to.
 const (
-	keyEsc     = 0x1b // ESC: cancels move-to mode; starts arrow sequences
+	keyEsc     = 0x1b // ESC: clears the selection; starts arrow sequences
 	keyEnterCR = '\r' // Enter in raw mode (ICRNL cleared: CR, not LF)
 	keyEnterLF = '\n' // Enter when the line-buffered fallback applies
-)
-
-// inputMode is the client input mode: normal play, or move-to cursor
-// placement.
-type inputMode uint8
-
-const (
-	modeNormal inputMode = iota
-	modeMoveTo
 )
 
 // InputState is the client input state machine. It is the single place the
 // Story 5 hotkeys are interpreted; everything downstream (cmd/client's frame
 // loop) just renders and passes commands through.
 type InputState struct {
-	Mode inputMode
-	// Cursor is the move-to cursor in GRID coordinates; valid while
-	// Mode == modeMoveTo, but kept after cancel so re-entering move-to
-	// mode resumes where the user left it. Client-side only: the
-	// simulation never sees it.
+	// Cursor is the target cursor in GRID coordinates: the cell WASD/arrows
+	// point at and Enter confirms. Client-side only: the simulation never
+	// sees it.
 	Cursor contract.Vec2
 	// bounds is the grid size the cursor is clamped to (game.Width x
 	// game.Height). Zero bounds disables clamping (defensive; cmd/client
@@ -62,14 +46,15 @@ type InputState struct {
 	boundsX, boundsY int32
 	// escPending is true when a lone ESC byte has been consumed and the
 	// next byte decides: '[' means an arrow sequence follows (the next
-	// byte is consumed as its direction), anything else means Esc cancels.
+	// byte is consumed as its direction), anything else means Esc clears
+	// the selection.
 	escPending bool
 	// gameOver mirrors the latest snapshot's GameOver flag: on the game
-	// over screen, any printable byte or Enter in NORMAL mode requests a
-	// restart (Story 4 behavior). cmd/client sets it each frame.
+	// over screen, any printable byte or Enter requests a restart (Story 4
+	// behavior). cmd/client sets it each frame.
 	gameOver bool
 	// units is the live unit-ID list in simulation order; selected is the
-	// cycle-selected unit ID, or 0 for "no selection / group command".
+	// digit-selected unit ID, or 0 for "no selection / group command".
 	// Both are client-side planning state the simulation never sees.
 	units    []int64
 	selected int64
@@ -86,29 +71,22 @@ func NewInputState(w, h int32) *InputState {
 	}
 }
 
-// InMoveMode reports whether move-to mode is active: the frame loop shows
-// the cursor overlay and the move-to hint while it is true.
-func (s *InputState) InMoveMode() bool { return s.Mode == modeMoveTo }
-
-// CursorPos returns the move-to cursor in grid coordinates (meaningful
-// only while InMoveMode is true).
+// CursorPos returns the target cursor in grid coordinates.
 func (s *InputState) CursorPos() contract.Vec2 { return s.Cursor }
 
 // ResetCursor re-centers the cursor on the grid (the city/starting-army
-// position) and returns to normal mode: the frame loop calls it after a
+// position) and clears the selection: the frame loop calls it after a
 // restart so a fresh run begins with a fresh cursor.
 func (s *InputState) ResetCursor() {
-	s.Mode = modeNormal
 	s.Cursor = contract.Vec2{X: s.boundsX / 2, Y: s.boundsY / 2}
 	s.escPending = false
 	s.selected = 0
 }
 
 // SetGameOver mirrors the latest snapshot's GameOver flag into the state
-// machine: on the game-over screen, any printable byte or Enter in NORMAL
-// mode reports RestartRequested (the Story 4 restart rule, preserved).
-// cmd/client calls it once per frame; it is the only field the frame loop
-// feeds in.
+// machine: on the game-over screen, any printable byte or Enter reports
+// RestartRequested (the Story 4 restart rule, preserved). cmd/client calls
+// it once per frame.
 func (s *InputState) SetGameOver(gameOver bool) {
 	s.gameOver = gameOver
 }
@@ -123,7 +101,7 @@ func (s *InputState) SetUnits(ids []int64) {
 	}
 }
 
-// SelectedID returns the cycle-selected unit ID, or 0 for "no selection"
+// SelectedID returns the digit-selected unit ID, or 0 for "no selection"
 // (group command). cmd/client reads it each frame to highlight the unit and
 // tag the move-to command.
 func (s *InputState) SelectedID() int64 { return s.selected }
@@ -138,9 +116,9 @@ func (s *InputState) hasUnit(id int64) bool {
 	return false
 }
 
-// selectDigit applies the digit hotkeys (user change request 2026-12-16):
-// '0' clears the selection (group command); '1'-'4' select the n-th live
-// unit in simulation order. A digit beyond the live unit count is ignored.
+// selectDigit applies the digit hotkeys: '0' clears the selection (group
+// command); '1'-'4' select the n-th live unit in simulation order. A digit
+// beyond the live unit count is ignored.
 func (s *InputState) selectDigit(b byte) {
 	if b == '0' {
 		s.selected = 0
@@ -155,13 +133,13 @@ func (s *InputState) selectDigit(b byte) {
 // it produced plus whether a restart was requested. It is the entire hotkey
 // logic, pure and table-testable:
 //
-//   - modeMoveTo: arrows/WASD move the cursor (clamped to the grid),
-//     Enter confirms → one group CmdMoveTo at the cursor, Esc cancels.
-//     Any other byte is ignored (no accidental mode changes).
-//   - modeNormal: 'm' enters move-to mode; digits '0'-'4' pick the
-//     selection (0 = group command, 1-4 = n-th unit). When gameOver is
-//     set, any printable byte or Enter reports RestartRequested; Esc,
-//     arrow sequences, and control bytes are ignored.
+//   - digits '0'-'4' pick the selection (0 = group, n = n-th unit).
+//   - WASD / arrows move the target cursor (clamped to the grid).
+//   - Enter sends the move-to command at the cursor for the selection; on
+//     the game-over screen it requests a restart instead.
+//   - a lone Esc clears the selection.
+//   - on the game-over screen any printable byte or Enter requests a
+//     restart (Story 4 rule); control bytes and arrow sequences are ignored.
 func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) {
 	for i := 0; i < len(chunk); {
 		b := chunk[i]
@@ -178,50 +156,42 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 					i++
 				}
 				// (A sequence split across chunks degrades to
-				// cancel-then-ignore; raw mode delivers them
-				// atomically, so this never happens in practice.)
+				// Esc-clear-then-ignore; raw mode delivers
+				// them atomically, so this never happens in
+				// practice.)
 				continue
 			}
-			// A real lone Esc: cancel move-to mode.
-			if s.Mode == modeMoveTo {
-				s.Mode = modeNormal
-			} else {
-				s.selected = 0 // lone Esc in normal play clears selection
-			}
+			// A real lone Esc: clear the selection.
+			s.selected = 0
 			continue
 		case b == keyEsc:
 			s.escPending = true
 			continue
 		}
-		if s.Mode == modeMoveTo {
-			switch b {
-			case 'w', 'a', 's', 'd':
-				s.moveCursor(keyVec(b))
-			case 'A', 'B', 'C', 'D':
-				// Arrow final byte: the ESC [ prefix was consumed
-				// above, so this is a complete sequence.
-				s.moveCursor(arrowVec(b))
-			case keyEnterCR, keyEnterLF:
-				// Confirm: the group move-to command (Entity == 0
-				// means "every unit" — game/world.go:Step).
+		switch {
+		case b >= '0' && b <= '4':
+			s.selectDigit(b)
+		case b == 'w', b == 'a', b == 's', b == 'd':
+			s.moveCursor(keyVec(b))
+		case b == 'A', b == 'B', b == 'C', b == 'D':
+			// Arrow final byte: the ESC [ prefix was consumed
+			// above, so this is a complete sequence.
+			s.moveCursor(arrowVec(b))
+		case b == keyEnterCR || b == keyEnterLF:
+			if s.gameOver {
+				restart = true
+			} else {
+				// Send the move-to at the cursor for the selection.
 				cmds = append(cmds, contract.Command{
 					Type:   contract.CmdMoveTo,
 					Target: s.Cursor,
 					Entity: s.selected,
 				})
 			}
-			// Any other byte is ignored while placing a destination.
-			continue
-		}
-		// modeNormal.
-		switch {
-		case b == 'm':
-			s.Mode = modeMoveTo
-		case b >= '0' && b <= '4':
-			s.selectDigit(b)
 		case b == keyEnterCR || b == keyEnterLF || b >= 0x20:
-			// Printable byte or Enter: the Story 4 restart signal
-			// on the game-over screen; ignored during play.
+			// Unreachable: the Enter case above catches CR/LF first;
+			// other printable bytes are the Story 4 restart signal on
+			// the game-over screen, ignored during play.
 			restart = s.gameOver
 		}
 		// Control bytes (other than ESC, handled above) are ignored.

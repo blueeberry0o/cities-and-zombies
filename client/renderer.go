@@ -95,10 +95,6 @@ type ANSI struct {
 	// Selected is the cycle-selected unit's grid position, or nil when no
 	// unit is selected (TAB cycles; cmd/client mirrors it each frame).
 	Selected *contract.Vec2
-	// MoveMode mirrors "move-to mode is active" for the status hint line:
-	// true while the user is placing a move-to destination. Purely a display
-	// flag — no simulation state exists for it.
-	MoveMode bool
 	// buf is the per-frame scratch buffer; frames are composed in it and
 	// written to w in a single Write (one syscall per frame, DESIGN.md §4).
 	buf bytes.Buffer
@@ -244,16 +240,9 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	fmt.Fprintf(b, "tick %d | wave %d | alive %d | city %d/%d | score %d",
 		snapshot.Tick, snapshot.Wave, snapshot.AliveZombies,
 		snapshot.CityHP, snapshot.CityMaxHP, snapshot.Score)
-	if a.MoveMode {
-		// Move-to mode hint (Story 5): plain text, extra output below the
-		// grid — never part of it.
-		b.WriteString("\nmove-to: arrows/WASD move | enter send | esc cancel")
-	}
-	if a.Selected != nil {
-		// Selection hint (user request): plain text, extra output below
-		// the grid — never part of it.
-		b.WriteString("\nselected: 0 group | 1-4 pick unit | m+enter move | Esc clear")
-	}
+	// Keymap hint (user-directed key flow): plain text, extra output below
+	// the grid — never part of it. Always shown: the key map never changes.
+	b.WriteString("\nkeys: 0-4 select | WASD target | Enter send | Esc clear")
 
 	// Game-over screen (Story 4): plain-text banner trailing the status
 	// line, same uncolored treatment. The frozen world stays visible above

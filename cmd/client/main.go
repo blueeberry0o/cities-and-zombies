@@ -79,13 +79,8 @@ func main() {
 			// Mirror the client-side cursor into the renderer (nil =
 			// move-to mode off). The cursor lives in client.InputState,
 			// client-side only — the simulation never sees it.
-			if input.InMoveMode() {
-				cur := input.CursorPos()
-				r.Cursor = &cur
-			} else {
-				r.Cursor = nil
-			}
-			r.MoveMode = input.InMoveMode()
+			cur := input.CursorPos()
+			r.Cursor = &cur
 			// Cycle-selection wiring (user request): feed the live unit-ID list
 			// (simulation order) into the input state machine; mirror the selected
 			// unit's position into the renderer for highlight.

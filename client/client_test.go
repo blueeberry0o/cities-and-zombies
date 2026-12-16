@@ -76,16 +76,18 @@ func countNonEscapedCells(frame string) int {
 	return strings.Count(strings.Join(grid, "\n"), " ")
 }
 
-// gridAndStatusLines splits a frame into its GRID lines and its trailing
-// STATUS line. Frames are hide → clear/home → grid rows (one per line, no
-// trailing newline on the last grid row) → newline → plain status line →
-// reset/show. After stripping escapes, the status line is the last line.
+// gridAndStatusLines splits a frame into its GRID lines and its STATUS
+// line. Frames are hide → clear/home → grid rows (one per line, no trailing
+// newline on the last grid row) → newline → plain status line → keymap hint
+// line → reset/show. After stripping escapes, the status line is second-to-
+// last and the hint line is last; the hint trails the status line and is
+// never part of the grid.
 func gridAndStatusLines(frame string) (grid []string, status string) {
 	lines := strings.Split(stripEscapes(frame), "\n")
-	if len(lines) < 2 {
+	if len(lines) < 3 {
 		return lines, ""
 	}
-	return lines[:len(lines)-1], lines[len(lines)-1]
+	return lines[:len(lines)-2], lines[len(lines)-2]
 }
 
 // hudSnapshot carries the Story 4 HUD fields in fixture form: tick, wave,
@@ -565,10 +567,11 @@ func TestStatusLineBothModes(t *testing.T) {
 			if n := strings.Count(out.String(), want); n != 1 {
 				t.Errorf("status line appears %d times in frame, want 1", n)
 			}
-			// The status line must survive as the last visible line,
-			// i.e. extra output after the grid, not part of it.
-			if !strings.HasSuffix(out.String(), want+"\x1b[0m\x1b[?25h") {
-				t.Error("frame must end with status line, reset + cursor show")
+			// The status line must survive as extra output after the
+			// grid (the keymap hint trails it), not part of it.
+			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear"
+			if !strings.HasSuffix(out.String(), wantHint+"\x1b[0m\x1b[?25h") {
+				t.Error("frame must end with keymap hint, reset + cursor show")
 			}
 		})
 	}

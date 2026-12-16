@@ -69,6 +69,7 @@ func TestGameOverBannerRenders(t *testing.T) {
 	// summary, prompt (the renderer writes "\n\nGAME OVER\n...\n...").
 	wantLines := []string{
 		wantStatusLine(h),
+		"keys: 0-4 select | WASD target | Enter send | Esc clear",
 		"",
 		"GAME OVER",
 		fmt.Sprintf("waves survived: %d | kills: %d | score: %d", h.wave, h.kills, h.score),
@@ -105,7 +106,7 @@ func TestNoGameOverBanner(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	var out bytes.Buffer
 	r := NewANSI(&out)
-	s, h := gameOverFixture(t)
+	s, _ := gameOverFixture(t)
 	s.GameOver = false
 	if err := r.Render(s); err != nil {
 		t.Fatalf("Render: %v", err)
@@ -116,8 +117,8 @@ func TestNoGameOverBanner(t *testing.T) {
 			t.Errorf("frame contains %q while GameOver=false", unwanted)
 		}
 	}
-	if !strings.HasSuffix(frame, wantStatusLine(h)+"\x1b[0m\x1b[?25h") {
-		t.Error("frame must end with status line, reset + cursor show")
+	if !strings.HasSuffix(frame, "keys: 0-4 select | WASD target | Enter send | Esc clear"+"\x1b[0m\x1b[?25h") {
+		t.Error("frame must end with keymap hint, reset + cursor show")
 	}
 }
 

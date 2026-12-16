@@ -18,7 +18,6 @@ func TestInputFeedTable(t *testing.T) {
 		esc  = byte(0x1b)
 	)
 	type want struct {
-		mode    inputMode
 		cursor  contract.Vec2
 		cmds    []contract.Command
 		restart bool
@@ -29,41 +28,35 @@ func TestInputFeedTable(t *testing.T) {
 		chunk    string
 		want     want
 	}{
-		// --- normal mode ---
-		{"normal: printable key ignored during play", false, "x", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
-		{"normal: enter ignored during play", false, "\r", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
-		{"normal: control byte ignored", false, "\x01", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
-		{"normal: m enters move-to mode", false, "m", want{modeMoveTo, contract.Vec2{X: 5, Y: 2}, nil, false}},
-		{"normal: game over, printable restarts", true, "x", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, true}},
-		{"normal: game over, enter (LF) restarts", true, "\n", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, true}},
-		{"normal: game over, esc does not restart", true, "\x1b", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
-		{"normal: game over, arrow does not restart", true, "\x1b[A", want{modeNormal, contract.Vec2{X: 5, Y: 2}, nil, false}},
-		// --- move-to mode: cursor movement ---
-		{"move: WASD moves cursor", false, "mwa", want{modeMoveTo, contract.Vec2{X: 4, Y: 1}, nil, false}},
-		{"move: arrows move cursor", false, "m" + "\x1b" + "[A" + "\x1b" + "[B" + "\x1b" + "[C" + "\x1b" + "[D",
-			want{modeMoveTo, contract.Vec2{X: 5, Y: 2}, nil, false}}, // up, down, right, left: net zero
-		{"move: cursor clamps at bounds", false, "m" + "aaaaaaaaaaaaaaaaaaaa", want{modeMoveTo, contract.Vec2{X: 0, Y: 2}, nil, false}},
-		// --- move-to mode: confirm / cancel ---
-		{"move: enter confirms group move-to", false, "mw\r", want{modeMoveTo, contract.Vec2{X: 5, Y: 1},
-			[]contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 1}}}, false}},
-		{"move: enter keeps mode (repeat commands)", false, "m\r\r", want{modeMoveTo, contract.Vec2{X: 5, Y: 2},
+		// --- normal play ---
+		{"normal: printable key ignored during play", false, "x", want{contract.Vec2{X: 5, Y: 2}, nil, false}},
+		{"normal: enter sends group move-to", false, "\r", want{contract.Vec2{X: 5, Y: 2},
+			[]contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}}}, false}},
+		{"normal: control byte ignored", false, "\x01", want{contract.Vec2{X: 5, Y: 2}, nil, false}},
+		{"normal: game over, printable restarts", true, "x", want{contract.Vec2{X: 5, Y: 2}, nil, true}},
+		{"normal: game over, enter (LF) restarts", true, "\n", want{contract.Vec2{X: 5, Y: 2}, nil, true}},
+		{"normal: game over, enter (CR) restarts", true, "\r", want{contract.Vec2{X: 5, Y: 2}, nil, true}},
+		{"normal: game over, esc does not restart", true, "\x1b", want{contract.Vec2{X: 5, Y: 2}, nil, false}},
+		{"normal: game over, arrow does not restart", true, "\x1b[A", want{contract.Vec2{X: 5, Y: 2}, nil, false}},
+		// --- cursor movement (always available) ---
+		{"cursor: WASD moves cursor", false, "wa", want{contract.Vec2{X: 4, Y: 1}, nil, false}},
+		{"cursor: arrows move cursor", false, "\x1b[A\x1b[B\x1b[C\x1b[D",
+			want{contract.Vec2{X: 5, Y: 2}, nil, false}}, // up, down, right, left: net zero
+		{"cursor: clamps at bounds", false, "aaaaaaaaaaaaaaaaaaaa", want{contract.Vec2{X: 0, Y: 2}, nil, false}},
+		// --- confirm ---
+		{"confirm: enter repeats commands", false, "\r\r", want{contract.Vec2{X: 5, Y: 2},
 			[]contract.Command{
 				{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}},
 				{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}},
 			}, false}},
-		{"move: esc cancels (next byte completes the lone-ESC decision)", false, "mw\x1bx", want{modeNormal, contract.Vec2{X: 5, Y: 1}, nil, false}},
-		{"move: unknown bytes ignored", false, "mqz\x01\r", want{modeMoveTo, contract.Vec2{X: 5, Y: 2},
+		{"confirm: unknown bytes ignored", false, "qz\x01\r", want{contract.Vec2{X: 5, Y: 2},
 			[]contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}}}, false}},
-		{"move: m is inert inside move mode", false, "mm", want{modeMoveTo, contract.Vec2{X: 5, Y: 2}, nil, false}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			s := NewInputState(W, H)
 			s.SetGameOver(tc.gameOver)
 			cmds, restart := s.Feed([]byte(tc.chunk))
-			if s.Mode != tc.want.mode {
-				t.Errorf("mode = %v, want %v", s.Mode, tc.want.mode)
-			}
 			if s.Cursor != tc.want.cursor {
 				t.Errorf("cursor = %+v, want %+v", s.Cursor, tc.want.cursor)
 			}
@@ -83,22 +76,21 @@ func TestInputFeedTable(t *testing.T) {
 // case degrades to ignore, which the table asserts is safe).
 func TestInputFeedChunkedArrow(t *testing.T) {
 	s := NewInputState(10, 5)
-	s.Feed([]byte("m"))
 	for _, b := range []byte{0x1b, '[', 'A', 0x1b, '[', 'B'} {
 		cmds, restart := s.Feed([]byte{b})
 		if len(cmds) != 0 || restart {
 			t.Fatalf("chunked arrow byte %#x produced cmds=%+v restart=%v", b, cmds, restart)
 		}
 	}
-	// A lone ESC cancels move-to mode once a follow-up byte completes the
+	// A lone ESC clears the selection once a follow-up byte completes the
 	// escape decision (a lone ESC byte alone only arms the pending state).
 	s.Feed([]byte{0x1b})
-	if s.Mode != modeMoveTo {
-		t.Errorf("lone ESC byte alone must not cancel yet, mode = %v", s.Mode)
+	if s.SelectedID() != 0 {
+		t.Errorf("lone ESC byte alone must not clear yet, selected = %d", s.SelectedID())
 	}
 	s.Feed([]byte{'x'})
-	if s.Mode != modeNormal {
-		t.Errorf("ESC + follow-up byte should cancel move-to mode, mode = %v", s.Mode)
+	if s.SelectedID() != 0 {
+		t.Errorf("ESC + follow-up byte should clear the selection, got %d", s.SelectedID())
 	}
 }
 
@@ -107,14 +99,8 @@ func TestInputFeedChunkedArrow(t *testing.T) {
 // with the cursor re-centered on the grid.
 func TestResetCursorReCenters(t *testing.T) {
 	s := NewInputState(10, 5)
-	s.Feed([]byte("ma")) // move-to mode, cursor shifted left
-	if !s.InMoveMode() {
-		t.Fatal("expected move-to mode after 'm'")
-	}
+	s.Feed([]byte("a")) // cursor shifted left
 	s.ResetCursor()
-	if s.InMoveMode() {
-		t.Error("ResetCursor must return to normal mode")
-	}
 	if want := (contract.Vec2{X: 5, Y: 2}); s.CursorPos() != want {
 		t.Errorf("cursor after reset = %+v, want %+v", s.CursorPos(), want)
 	}
@@ -288,7 +274,6 @@ func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
 			r.Color = color
 			cur := contract.Vec2{X: 4, Y: 2}
 			r.Cursor = &cur
-			r.MoveMode = true
 			s := snapshot(10, 5, 3, 1, 3, 2) // 3x2 city block, no units
 			if err := r.Render(s); err != nil {
 				t.Fatalf("Render: %v", err)
@@ -309,7 +294,7 @@ func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
 			if n := countRuns(strings.Join(grid, "\n"), "+"); n != 1 {
 				t.Errorf("grid '+' glyphs = %d, want 1 (the cursor)", n)
 			}
-			wantHint := "move-to: arrows/WASD move | enter send | esc cancel"
+			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear"
 			if lines[5] != wantStatusLine(hudSnapshot{tick: 1}) || lines[6] != wantHint {
 				t.Errorf("status/hint tail = %q, %q", lines[5], lines[6])
 			}
@@ -331,8 +316,8 @@ func TestCursorOverlayAbsentWhenNil(t *testing.T) {
 	if bytes.Contains([]byte(frame), []byte("\x1b[7m")) {
 		t.Error("frame contains reverse video without a cursor")
 	}
-	if bytes.Contains([]byte(frame), []byte("move-to:")) {
-		t.Error("frame contains the move-to hint without move-to mode")
+	if !bytes.Contains([]byte(frame), []byte("keys:")) {
+		t.Error("frame is missing the always-on keymap hint")
 	}
 }
 
@@ -383,17 +368,11 @@ func TestInputCycleSelection(t *testing.T) {
 	if len(cmds) != 1 || cmds[0].Entity != 7 {
 		t.Fatalf("move-to command Entity = %v, want 7", cmds)
 	}
-	// A lone Esc resolves on the next byte: first cancels move-to mode
-	// (selection kept), the next lone Esc in normal play clears it.
-	st.Feed([]byte{0x1b})
-	st.Feed([]byte{'w'})
-	if st.SelectedID() != 7 {
-		t.Fatalf("selection cleared by move-mode cancel: got %d, want 7", st.SelectedID())
-	}
+	// A lone Esc resolves on the next byte and clears the selection.
 	st.Feed([]byte{0x1b})
 	st.Feed([]byte{'w'})
 	if st.SelectedID() != 0 {
-		t.Fatalf("selection not cleared by Esc in normal play: got %d", st.SelectedID())
+		t.Fatalf("selection not cleared by Esc: got %d", st.SelectedID())
 	}
 	// SetUnits prunes a selection whose unit died.
 	st.Feed([]byte{'1'})
@@ -441,11 +420,11 @@ func TestANSISelectedUnitHighlight(t *testing.T) {
 	if n := bytes.Count([]byte(frame2), []byte("U")); n != 1 {
 		t.Errorf("'U' glyphs = %d, want 1 (the selected unit)", n)
 	}
-	gridPart := strings.Split(frame2, "selected:")[0]
+	gridPart := strings.Split(frame2, "keys:")[0]
 	if n := bytes.Count([]byte(gridPart), []byte("+")); n != 1 {
 		t.Errorf("'+' glyphs = %d, want 1 (the unselected unit)", n)
 	}
-	if !strings.Contains(frame2, "selected:") {
-		t.Error("selection hint line missing")
+	if !strings.Contains(frame2, "keys:") {
+		t.Error("keymap hint line missing")
 	}
 }
