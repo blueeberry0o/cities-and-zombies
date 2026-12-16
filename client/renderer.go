@@ -290,7 +290,7 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 		snapshot.CityHP, snapshot.CityMaxHP, snapshot.Score)
 	// Keymap hint (user-directed key flow): plain text, extra output below
 	// the grid — never part of it. Always shown: the key map never changes.
-	b.WriteString("\nkeys: 0-4 select | WASD target | Enter send | Esc clear | g debug")
+	b.WriteString("\nkeys: 0-4 select | WASD target | Enter send | Esc clear")
 	if a.Debug {
 		// Verification line (user request 2026-12-16): stack-depth
 		// histogram over the visible zombie cells plus the cursor cell's

@@ -303,7 +303,7 @@ func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
 			if n := countRuns(strings.Join(grid, "\n"), "+"); n != 0 {
 				t.Errorf("grid '+' glyphs = %d, want 0 (the cursor no longer stamps '+')", n)
 			}
-			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear | g debug"
+			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear"
 			if lines[5] != wantStatusLine(hudSnapshot{tick: 1}) || lines[6] != wantHint {
 				t.Errorf("status/hint tail = %q, %q", lines[5], lines[6])
 			}
