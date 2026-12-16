@@ -223,13 +223,21 @@ func absI32(v int32) int32 {
 
 // moveUnits applies one Chebyshev step per unit toward its destination, in
 // unit index order (deterministic processing order). Units are not blocked
-// by each other (group commands move the whole army; per-unit collision is
-// expansion material). Zero allocations per tick.
+// by each other when marching into open cells, but the UNIT CAP holds:
+// one unit per cell (user change request 2026-12-16) — a cell already
+// occupied by another unit blocks entry, so group move-to forms a queue/
+// cluster of one-per-cell instead of stacking. Zombies are exempt by
+// design (they stack via maxStack). Zero allocations per tick.
 func (w *World) moveUnits() {
 	for i := range w.unitPos {
 		o := w.unitPos[i]
 		w.stampUnitCell(int(o.X), int(o.Y), -1)
 		n := w.stepToward(o, w.unitDest[i], 0, false)
+		// Unit cap: never enter a cell another unit already holds.
+		ni := int(n.Y)*Width + int(n.X)
+		if ni != int(o.Y)*Width+int(o.X) && w.unitOcc[ni] > 0 {
+			n = o
+		}
 		w.unitPos[i] = n
 		w.stampUnitCell(int(n.X), int(n.Y), 1)
 	}

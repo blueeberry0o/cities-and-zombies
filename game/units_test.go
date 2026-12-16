@@ -122,35 +122,74 @@ func TestGroupMoveTo(t *testing.T) {
 				// any unit could reach it: the second command must win.
 				w.Step([]contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 100, Y: 75}}})
 			}
+			// Unit cap (user change request 2026-12-16): one unit per cell.
+			// A group move-to therefore forms a queue: the front unit stands
+			// on the destination and the rest hold one-per-cell behind it.
+			// "Settled" = identical positions across consecutive ticks.
+			set := func(snap contract.WorldSnapshot) map[contract.Vec2]bool {
+				m := make(map[contract.Vec2]bool)
+				for _, e := range unitEntities(snap) {
+					m[e.Pos] = true
+				}
+				return m
+			}
 			arrived := int64(-1)
+			var prev map[contract.Vec2]bool
 			for tick := int64(1); tick <= want+5; tick++ {
 				snap := w.Step([]contract.Command{{Type: contract.CmdMoveTo, Target: tc.dst}})
 				ents := unitEntities(snap)
-				done := true
+				seen := make(map[contract.Vec2]bool, len(ents))
 				for _, e := range ents {
-					if e.Pos != tc.dst {
-						done = false
+					if seen[e.Pos] {
+						t.Fatalf("tick %d: unit cap violated at %+v", tick, e.Pos)
+					}
+					seen[e.Pos] = true
+				}
+				cur := set(snap)
+				if prev != nil && len(cur) == len(prev) {
+					same := true
+					for p := range prev {
+						if !cur[p] {
+							same = false
+							break
+						}
+					}
+					if same {
+						arrived = tick
 						break
 					}
 				}
-				if done {
-					arrived = tick
-					break
+				prev = cur
+			}
+			if arrived < 1 || arrived > want+2 {
+				t.Fatalf("units settled at tick %d, want within [1, %d] (queue forms by arrival)", arrived, want+2)
+			}
+			// The queue holds one-per-cell around the destination: exactly
+			// one unit stands on it and none sits farther than the queue bound.
+			ents := unitEntities(w.Step([]contract.Command{{Type: contract.CmdMoveTo, Target: tc.dst}}))
+			atDst := 0
+			for _, e := range ents {
+				d := int64(max(absI32(tc.dst.X-e.Pos.X), absI32(tc.dst.Y-e.Pos.Y)))
+				if d == 0 {
+					atDst++
+				}
+				if d > 4 {
+					t.Fatalf("unit outside the queue bound at %+v", e.Pos)
 				}
 			}
-			wantArrive := want + 1 // march convention: first step lands on tick 2
-			if tc.override {
-				wantArrive = want // the pre-command step consumes tick 1
+			if atDst != 1 {
+				t.Fatalf("units at destination = %d, want 1 (unit cap)", atDst)
 			}
-			if arrived != wantArrive {
-				t.Fatalf("all units at destination at tick %d, want %d (max Chebyshev + march convention)", arrived, wantArrive)
-			}
-			// Arrived units hold: further steps change nothing.
+			// Hold: further steps change nothing.
+			base := set(w.Step([]contract.Command{{Type: contract.CmdMoveTo, Target: tc.dst}}))
 			for i := 0; i < 3; i++ {
-				snap := w.Step([]contract.Command{{Type: contract.CmdMoveTo, Target: tc.dst}})
-				for _, e := range unitEntities(snap) {
-					if e.Pos != tc.dst {
-						t.Fatalf("unit left the destination after arrival: %+v", e)
+				got := set(w.Step([]contract.Command{{Type: contract.CmdMoveTo, Target: tc.dst}}))
+				if len(got) != len(base) {
+					t.Fatalf("unit count changed after arrival")
+				}
+				for p := range base {
+					if !got[p] {
+						t.Fatalf("unit left its post after arrival: %+v", p)
 					}
 				}
 			}
@@ -176,13 +215,17 @@ func TestUnitsBlockedByWalls(t *testing.T) {
 	for i := 0; i < 400; i++ {
 		w.Step([]contract.Command{{Type: contract.CmdMoveTo, Target: dst}})
 	}
+	seen := map[contract.Vec2]bool{}
 	for _, e := range unitEntities(w.Step(nil)) {
 		if e.Pos.X == 150 {
 			t.Fatalf("unit entered the wall cell: %+v", e)
 		}
-		if e.Pos.X != 149 {
-			t.Fatalf("unit at x=%d, want 149 (blocked by the wall line)", e.Pos.X)
+		// Unit cap: one per cell — the queue behind a wall-blocked
+		// front unit holds one-per-cell along the approach.
+		if seen[e.Pos] {
+			t.Fatalf("unit cap violated at %+v", e.Pos)
 		}
+		seen[e.Pos] = true
 	}
 }
 

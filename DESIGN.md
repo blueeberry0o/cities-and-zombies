@@ -109,6 +109,7 @@ Legend: **[ASK]** = only the designer can decide · **[ASSUME]** = safe default 
 | 14 | Snapshot buffers are ping-ponged on a 2-tick cycle with an append-only entity log as source of truth; contract doc states clients render the newest snapshot immediately and do not retain older ones across ticks | DECIDED (Story 3, lead implementation; contract.go doc amended) |
 | 15 | Siege spreading: occupancy cap per cell (maxStack=4), rotation tie-break per zombie index, lateral shuffle when stacked — stacked groups spread over multiple fields; lone besiegers hold | DECIDED (user change request 2026-12-15) |
 | 16 | UnitHP 60 → 200 (playtest 2026-12-15: clustered units focus-fired in seconds; longer HP gives reaction time and makes retreat-out-of-aggro-range a viable tactic) | DECIDED (Story 5 playtest tuning) |
+| 17 | Unit cap: one unit per cell (zombies exempt, they stack via maxStack) — group move-to forms a one-per-cell queue — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 
 ## RTS Consequences (design fallout from the RTS decision)
 

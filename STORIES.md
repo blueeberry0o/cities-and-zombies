@@ -153,6 +153,7 @@
 - [x] [SIM] Unit entity + movement (move-to command, group) — merged dc08925
 - [x] [SIM] Auto-defend logic (defense radius, engage in place, no pursuit) — merged dc08925
 - [x] [SIM] Zombie targeting: hunt units first (aggroRadius), instant revert — merged dc08925
+- [x] [SIM] Unit cap: one unit per cell, zombies exempt — user change request 2026-12-16
 - [x] [CLIENT] Keyboard input: select all, move-to cursor, unit rendering — merged 01800d3 ('m' move-to mode, arrows/WASD cursor, Enter sends group CmdMoveTo, Esc cancels; units cyan/'+' glyph)
 - [ ] [OVERVIEW] Playtest: "is positioning meaningful?"
 
