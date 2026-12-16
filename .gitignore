@@ -1,3 +1,4 @@
 # Built binaries (regenerate with: go build -o cmd/client/client ./cmd/client)
 cmd/client/client
 cnz
+*cnz-tx.log
