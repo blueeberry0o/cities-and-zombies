@@ -360,14 +360,24 @@ func TestCursorOutOfBoundsIsSafe(t *testing.T) {
 func TestInputCycleSelection(t *testing.T) {
 	st := NewInputState(200, 150)
 	st.SetUnits([]int64{7, 8, 9})
-	// TAB cycles through the live units and wraps.
-	for _, want := range []int64{7, 8, 9, 7} {
-		st.Feed([]byte{'\t'})
-		if st.SelectedID() != want {
-			t.Fatalf("after TAB: selected = %d, want %d", st.SelectedID(), want)
+	// Digits pick units: 1-4 select the n-th live unit; an out-of-range
+	// digit is ignored; 0 clears the selection.
+	for _, b := range []byte{'1', '2', '3'} {
+		st.Feed([]byte{b})
+		if want := int64(b - '0' + 6); st.SelectedID() != want {
+			t.Fatalf("after digit %c: selected = %d, want %d", b, st.SelectedID(), want)
 		}
 	}
+	st.Feed([]byte{'4'}) // out of range: ignored
+	if st.SelectedID() != 9 {
+		t.Fatalf("out-of-range digit changed selection: %d", st.SelectedID())
+	}
+	st.Feed([]byte{'0'})
+	if st.SelectedID() != 0 {
+		t.Fatalf("digit 0 did not clear selection: %d", st.SelectedID())
+	}
 	// Enter in move-to mode carries the selected unit's ID.
+	st.Feed([]byte{'1'})
 	st.Feed([]byte{'m'})
 	cmds, _ := st.Feed([]byte{'\r'})
 	if len(cmds) != 1 || cmds[0].Entity != 7 {
@@ -386,9 +396,9 @@ func TestInputCycleSelection(t *testing.T) {
 		t.Fatalf("selection not cleared by Esc in normal play: got %d", st.SelectedID())
 	}
 	// SetUnits prunes a selection whose unit died.
-	st.Feed([]byte{'\t'})
+	st.Feed([]byte{'1'})
 	if st.SelectedID() != 7 {
-		t.Fatalf("TAB after clear: selected = %d, want 7", st.SelectedID())
+		t.Fatalf("digit 1 after clear: selected = %d, want 7", st.SelectedID())
 	}
 	st.SetUnits([]int64{8, 9})
 	if st.SelectedID() != 0 {
@@ -431,11 +441,11 @@ func TestANSISelectedUnitHighlight(t *testing.T) {
 	if n := bytes.Count([]byte(frame2), []byte("U")); n != 1 {
 		t.Errorf("'U' glyphs = %d, want 1 (the selected unit)", n)
 	}
-	gridPart := strings.Split(frame2, "selected unit:")[0]
+	gridPart := strings.Split(frame2, "selected:")[0]
 	if n := bytes.Count([]byte(gridPart), []byte("+")); n != 1 {
 		t.Errorf("'+' glyphs = %d, want 1 (the unselected unit)", n)
 	}
-	if !strings.Contains(frame2, "selected unit:") {
+	if !strings.Contains(frame2, "selected:") {
 		t.Error("selection hint line missing")
 	}
 }

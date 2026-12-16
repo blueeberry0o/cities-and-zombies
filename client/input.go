@@ -15,10 +15,10 @@
 //
 // Key map (Story 5):
 //   - 'm'                enter move-to mode (from normal play)
-//   - TAB (0x09)         cycle the selected unit (normal play; wraps)
+//   - '0'..'4'           selection: 0 = group command, 1-4 pick unit n
 //   - arrows / WASD      move the cursor (move-to mode), clamped to the grid
 //   - Enter (CR or LF)   confirm: CmdMoveTo at the cursor; Entity 0 = group,
-//     Entity <id> moves only the cycle-selected unit
+//     Entity <id> moves only the digit-selected unit
 //   - Esc (0x1b alone)   cancel move-to mode; in normal play clear selection; also starts an escape
 //     sequence (arrow keys are ESC [ A/B/C/D). A lone Esc that arrives as
 //     its own chunk cancels; arrow sequences arrive atomically under raw
@@ -138,24 +138,17 @@ func (s *InputState) hasUnit(id int64) bool {
 	return false
 }
 
-// cycleSelection advances the selection through the live unit list (wrap;
-// the TAB hotkey). With no live units the selection stays clear.
-func (s *InputState) cycleSelection() {
-	if len(s.units) == 0 {
+// selectDigit applies the digit hotkeys (user change request 2026-12-16):
+// '0' clears the selection (group command); '1'-'4' select the n-th live
+// unit in simulation order. A digit beyond the live unit count is ignored.
+func (s *InputState) selectDigit(b byte) {
+	if b == '0' {
 		s.selected = 0
 		return
 	}
-	if s.selected == 0 {
-		s.selected = s.units[0]
-		return
+	if idx := int(b - '1'); idx < len(s.units) {
+		s.selected = s.units[idx]
 	}
-	for i, u := range s.units {
-		if u == s.selected {
-			s.selected = s.units[(i+1)%len(s.units)]
-			return
-		}
-	}
-	s.selected = s.units[0]
 }
 
 // Feed consumes a raw input chunk (one stdin read) and returns the commands
@@ -165,10 +158,10 @@ func (s *InputState) cycleSelection() {
 //   - modeMoveTo: arrows/WASD move the cursor (clamped to the grid),
 //     Enter confirms → one group CmdMoveTo at the cursor, Esc cancels.
 //     Any other byte is ignored (no accidental mode changes).
-//   - modeNormal: 'm' enters move-to mode. When gameOver is set, any
-//     printable byte or Enter reports RestartRequested; Esc, arrow
-//     sequences, and control bytes are ignored. During play, input is
-//     ignored (selection is "all": there is nothing else to command in v1).
+//   - modeNormal: 'm' enters move-to mode; digits '0'-'4' pick the
+//     selection (0 = group command, 1-4 = n-th unit). When gameOver is
+//     set, any printable byte or Enter reports RestartRequested; Esc,
+//     arrow sequences, and control bytes are ignored.
 func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) {
 	for i := 0; i < len(chunk); {
 		b := chunk[i]
@@ -224,8 +217,8 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 		switch {
 		case b == 'm':
 			s.Mode = modeMoveTo
-		case b == '\t':
-			s.cycleSelection()
+		case b >= '0' && b <= '4':
+			s.selectDigit(b)
 		case b == keyEnterCR || b == keyEnterLF || b >= 0x20:
 			// Printable byte or Enter: the Story 4 restart signal
 			// on the game-over screen; ignored during play.

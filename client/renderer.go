@@ -252,7 +252,7 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	if a.Selected != nil {
 		// Selection hint (user request): plain text, extra output below
 		// the grid — never part of it.
-		b.WriteString("\nselected unit: TAB cycle | m+enter move it | Esc clear")
+		b.WriteString("\nselected: 0 group | 1-4 pick unit | m+enter move | Esc clear")
 	}
 
 	// Game-over screen (Story 4): plain-text banner trailing the status
