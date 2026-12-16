@@ -168,10 +168,10 @@
 **So that** I can shape the battlefield
 
 **Acceptance criteria:**
-- [ ] Walls are buildable (hotkey + cursor placement), block/zombie-chew
-- [ ] Towers are buildable, auto-attack in radius, destroyable by zombies
-- [ ] Flow-field updates when walls change (zombies re-path)
-- [ ] Building costs resources (from Story 7 economy, or temporary free for v1 if economy not ready)
+- [x] Walls are buildable (hotkey + cursor placement), block/zombie-chew
+- [x] Towers are buildable, auto-attack in radius, destroyable by zombies
+- [x] Flow-field updates when walls change (zombies re-path)
+- [x] Building costs resources (from Story 7 economy, or temporary free for v1 if economy not ready)
 
 **Dependencies:** Story 5 (units exist to defend builders), Story 3 (pathing handles walls)
 **Expansion boundary:** no tower types beyond "auto-attack", no wall types beyond "chewable"
@@ -179,10 +179,10 @@
 **Owner:** [SIM] (structure logic + pathing update) + [CLIENT] (placement input)
 
 ### Tasks
-- [ ] [SIM] Structure entity (wall, tower), HP, placement validation
-- [ ] [SIM] Flow-field recompute on structure change
-- [ ] [SIM] Tower auto-attack (radius, DPS, target selection)
-- [ ] [CLIENT] Build mode (cursor, hotkey, placement feedback)
+- [x] [SIM] Structure entity (wall, tower), HP, placement validation
+- [x] [SIM] Flow-field recompute on structure change
+- [x] [SIM] Tower auto-attack (radius, DPS, target selection)
+- [x] [CLIENT] Build mode (cursor, hotkey, placement feedback)
 - [ ] [OVERVIEW] Playtest: "does shaping the battlefield feel meaningful?"
 
 ---
