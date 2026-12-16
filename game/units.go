@@ -318,8 +318,12 @@ func (w *World) aggroPhase() {
 // chaseAggroedZombies moves each aggroed zombie one Chebyshev step toward
 // its target unit, stopping on adjacency (Chebyshev 1): on adjacency the
 // zombie deals damage to the unit in the combat phase. Zombies are not
-// blocked by each other; city cells and walls block them (stepToward), so
-// the siege invariant survives the override. Zero allocations per tick.
+// blocked by each other when marching, but the OCCUPANCY CAP still holds:
+// a chase step into a cell already at maxStack is refused (the zombie
+// stays put), so aggro piles can never exceed the cap (user change request
+// 2026-12-16: "set the field cap to 9"; playtest log showed depth 13 on a
+// ring cell before this fix). City cells and walls block them (stepToward),
+// so the siege invariant survives the override. Zero allocations per tick.
 func (w *World) chaseAggroedZombies() {
 	for zi := range w.pos {
 		u := w.zombieTarget[zi]
@@ -333,8 +337,13 @@ func (w *World) chaseAggroedZombies() {
 			w.cells[oi].Kind = contract.KindEmpty
 		}
 		n := w.stepToward(o, w.unitPos[u], 1, true)
-		w.pos[zi] = n
 		ni := int(n.Y)*Width + int(n.X)
+		if ni != oi && w.occ[ni] >= maxStack {
+			// Cap holds in chase too: refuse entry into a full cell.
+			n = o
+			ni = oi
+		}
+		w.pos[zi] = n
 		w.occ[ni]++
 		if !w.cells[ni].IsCity {
 			w.cells[ni].Kind = contract.KindZombie

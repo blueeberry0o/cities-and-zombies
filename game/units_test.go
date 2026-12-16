@@ -469,3 +469,29 @@ func TestSingleUnitMoveTo(t *testing.T) {
 		}
 	}
 }
+
+// TestChaseRespectsMaxStack: the occupancy cap holds in the chase phase
+// too (user change request 2026-12-16: "set the field cap to 9"). A playtest
+// log showed depth 13 on a ring cell before this fix: chaseAggroedZombies
+// moved aggroed zombies without an occupancy check, so aggro piles could grow
+// past maxStack. Now a chase step into a cell already at maxStack is refused.
+func TestChaseRespectsMaxStack(t *testing.T) {
+	w := NewGame(7)
+	w.DisableWaves()
+	// One unit; pile zombies on it from all sides.
+	if len(w.unitPos) == 0 {
+		t.Fatal("test world has no units")
+	}
+	u := w.unitPos[0]
+	for i := 0; i < 40; i++ {
+		w.addZombie(int(u.X), int(u.Y))
+	}
+	for i := 0; i < 60; i++ {
+		w.Step(nil)
+	}
+	for ci := range w.occ {
+		if w.occ[ci] > maxStack {
+			t.Fatalf("cell %d occupancy %d exceeds maxStack %d", ci, w.occ[ci], maxStack)
+		}
+	}
+}

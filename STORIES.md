@@ -143,6 +143,7 @@
 - [x] Auto-defend: units attack zombies within defense radius, never pursue — DefenseRadius=10, engage in place
 - [x] Zombies hunt units first (aggroRadius), then structures (asymmetric aggression) — AggroRadius=24, instant revert
 - [x] Unit count is finite; killed units don't respawn (until economy story)
+- [x] [SIM] Chase-phase occupancy cap: aggro piles never exceed maxStack — fixed 2026-12-16 (user log showed depth 13)
 
 **Dependencies:** Story 4
 **Expansion boundary:** no unit types beyond "fighter", no unit pathing around walls (units engage in place)

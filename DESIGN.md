@@ -120,6 +120,7 @@ Legend: **[ASK]** = only the designer can decide · **[ASSUME]** = safe default 
 | 25 | Debug verification line toggled by g: zombie stack-depth histogram over visible cells + the cursor cell's own depth, so stack semantics can be checked against glyphs during playtesting — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 | 26 | Transaction log (client-side, append-only): one change line per tick (spawns/deaths/moves/hp, city HP, wave, over) + one-time baseline header (seed-less grid+city rect) + restart marker; -txlog flag picks the path, "off" disables; screenshots of a tick add info by pointing at its tick line — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
 | 27 | Debug is an application flag (-debug), not an in-game switch: the transaction log and verification line exist only when the flag is set, decided once at startup so debug mode has zero per-tick cost when off; the g' hotkey and its in-game toggle are removed — user change request 2026-12-16 | DECIDED (Story 5 playtest request) |
+| 23 | Chase phase respects maxStack occupancy cap (aggro piles never exceed the field cap; playtest log showed depth 13 before fix) | DECIDED 2026-12-16 |
 
 ## RTS Consequences (design fallout from the RTS decision)
 
