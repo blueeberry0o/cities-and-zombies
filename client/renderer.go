@@ -310,7 +310,7 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	// the grid — never part of it. Always shown: the key map never changes.
 	// In a Story 6 build mode the hint carries the mode suffix (e.g.
 	// " [build:wall]") so the placement mode is visible in one line.
-	b.WriteString("\nkeys: 0-4 select | WASD target | Enter send | Esc clear | b/t build")
+	b.WriteString("\nkeys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build")
 	if mode := a.BuildMode.String(); mode != "" {
 		b.WriteString(" [build:" + mode + "]")
 	}

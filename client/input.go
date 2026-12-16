@@ -189,8 +189,10 @@ func (s *InputState) selectDigit(b byte) {
 //     instead (the Story 4 rule wins over build modes).
 //   - a lone Esc cancels the build mode when one is active, otherwise
 //     clears the selection.
+//   - arrow sequences (ESC [ A-D) move the cursor (user request
+//     2026-12-16); other control bytes are ignored.
 //   - on the game-over screen any printable byte or Enter requests a
-//     restart (Story 4 rule); control bytes and arrow sequences are ignored.
+//     restart (Story 4 rule).
 func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) {
 	for i := 0; i < len(chunk); {
 		b := chunk[i]
@@ -203,7 +205,9 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 			s.escPending = false
 			if b == '[' {
 				if i < len(chunk) {
-					// Arrow direction byte: consume it.
+					// Arrow direction byte: move the cursor
+					// (user request 2026-12-16: arrow keys work).
+					s.moveCursor(arrowVec(chunk[i]))
 					i++
 				}
 				// (A sequence split across chunks degrades to

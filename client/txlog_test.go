@@ -30,8 +30,8 @@ func TestTxLoggerMinimalFile(t *testing.T) {
 	}
 	tl.Header(42, 2.0, snap)
 	tl.Header(42, 2.0, snap) // idempotent: a second call writes nothing
-	tl.Input(1, `"w"`, "move-to(1,0)", false)
-	tl.Input(2, "-", "-", true)
+	tl.Input(1, []contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 1, Y: 0}}}, false, snap)
+	tl.Input(2, nil, true, snap)
 	if err := tl.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
@@ -46,10 +46,10 @@ func TestTxLoggerMinimalFile(t *testing.T) {
 	if lines[0] != "# start seed=42 growth=2 grid=10x5 city=0,0,1,1" {
 		t.Errorf("header line = %q, want the seed/grid/city header", lines[0])
 	}
-	if lines[1] != `input tick=1 keys="w" cmds=move-to(1,0) restart=false` {
+	if lines[1] != "input tick=1 cmd=move source=(-1,-1) target=(1,0)" {
 		t.Errorf("input line 1 = %q", lines[1])
 	}
-	if lines[2] != "input tick=2 keys=- cmds=- restart=true" {
+	if lines[2] != "input tick=2 restart=true" {
 		t.Errorf("input line 2 = %q", lines[2])
 	}
 	// Disabled logger is a safe no-op.
@@ -58,7 +58,7 @@ func TestTxLoggerMinimalFile(t *testing.T) {
 		t.Fatalf("NewTxLogger(off): %v", err)
 	}
 	off.Header(42, 2.0, snap)
-	off.Input(1, "-", "-", false)
+	off.Input(1, nil, false, contract.WorldSnapshot{})
 	if err := off.Close(); err != nil {
 		t.Fatalf("off Close: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestTxLoggerInflationGuard(t *testing.T) {
 	tl.Header(42, 2.0, contract.WorldSnapshot{Width: 10, Height: 5})
 	tl.SetMaxBytes(40)
 	for i := int64(1); i <= 10; i++ {
-		tl.Input(i, "w", "-", false)
+		tl.Input(i, []contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: int32(i), Y: 0}}}, false, contract.WorldSnapshot{Width: 10, Height: 5})
 	}
 	if err := tl.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -160,5 +160,27 @@ func TestTxLoggerInflationGuard(t *testing.T) {
 	}
 	if !strings.Contains(string(data), "reason=size") {
 		t.Errorf("end marker with reason=size missing: %q", data)
+	}
+}
+
+// TestTxLoggerInputNoCursorLines: cursor movement produces no input line —
+// only play-affecting events are logged (user request 2026-12-16).
+func TestTxLoggerInputNoCursorLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	tl.Header(42, 2.0, contract.WorldSnapshot{Width: 10, Height: 5})
+	tl.Input(1, nil, false, contract.WorldSnapshot{Width: 10, Height: 5}) // cursor move: nothing
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if lines := strings.Split(strings.TrimSpace(string(data)), "\n"); len(lines) != 1 {
+		t.Fatalf("lines = %d, want 1 (header only): %q", len(lines), lines)
 	}
 }

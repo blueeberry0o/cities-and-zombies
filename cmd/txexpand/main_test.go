@@ -107,3 +107,27 @@ func TestExpandEndLineValidation(t *testing.T) {
 		t.Fatal("Expand with tampered cityHP must error")
 	}
 }
+
+// TestParseInputLineNewFormat: the structured input-line format
+// (cmd=/source=/target=/entity=) parses into commands; the legacy
+// keys=/cmds= format still parses for old logs.
+func TestParseInputLineNewFormat(t *testing.T) {
+	ev, ok := parseInputLine("input tick=5 cmd=move source=(0,0) target=(1,0)")
+	if !ok || len(ev.cmds) != 1 || ev.cmds[0].Type != contract.CmdMoveTo ||
+		ev.cmds[0].Target != (contract.Vec2{X: 1, Y: 0}) {
+		t.Fatalf("new-format move line did not parse: %+v", ev)
+	}
+	ev, ok = parseInputLine("input tick=6 cmd=tower target=(2,3) entity=7")
+	if !ok || len(ev.cmds) != 1 || ev.cmds[0].Type != contract.CmdBuildTower ||
+		ev.cmds[0].Entity != 7 || ev.cmds[0].Target != (contract.Vec2{X: 2, Y: 3}) {
+		t.Fatalf("new-format tower line did not parse: %+v", ev)
+	}
+	ev, ok = parseInputLine("input tick=7 restart=true")
+	if !ok || !ev.restart {
+		t.Fatalf("restart line did not parse: %+v", ev)
+	}
+	ev, ok = parseInputLine("input tick=8 keys=\"w\" cmds=- restart=false")
+	if !ok || string(ev.keys) != "w" || len(ev.cmds) != 0 {
+		t.Fatalf("legacy keys line did not parse: %+v", ev)
+	}
+}

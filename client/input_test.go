@@ -37,7 +37,9 @@ func TestInputFeedTable(t *testing.T) {
 		{"normal: game over, enter (LF) restarts", true, "\n", want{contract.Vec2{X: 5, Y: 2}, nil, true}},
 		{"normal: game over, enter (CR) restarts", true, "\r", want{contract.Vec2{X: 5, Y: 2}, nil, true}},
 		{"normal: game over, esc does not restart", true, "\x1b", want{contract.Vec2{X: 5, Y: 2}, nil, false}},
-		{"normal: game over, arrow does not restart", true, "\x1b[A", want{contract.Vec2{X: 5, Y: 2}, nil, false}},
+		// Arrow moves the cursor (client-side planning state) even on
+		// the game-over screen, but never restarts (Story 4 rule).
+		{"normal: game over, arrow moves cursor, no restart", true, "\x1b[A", want{contract.Vec2{X: 5, Y: 1}, nil, false}},
 		// --- cursor movement (always available) ---
 		{"cursor: WASD moves cursor", false, "wa", want{contract.Vec2{X: 4, Y: 1}, nil, false}},
 		{"cursor: arrows move cursor", false, "\x1b[A\x1b[B\x1b[C\x1b[D",
@@ -303,7 +305,7 @@ func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
 			if n := countRuns(strings.Join(grid, "\n"), "+"); n != 0 {
 				t.Errorf("grid '+' glyphs = %d, want 0 (the cursor no longer stamps '+')", n)
 			}
-			wantHint := "keys: 0-4 select | WASD target | Enter send | Esc clear | b/t build"
+			wantHint := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build"
 			if lines[5] != wantStatusLine(hudSnapshot{tick: 1}) || lines[6] != wantHint {
 				t.Errorf("status/hint tail = %q, %q", lines[5], lines[6])
 			}
@@ -740,7 +742,7 @@ func TestRendererTowerColorDistinct(t *testing.T) {
 // carries the " [build:wall]" / " [build:tower]" suffix (one line, plain
 // text); with none, the hint is unchanged.
 func TestRendererHintLineShowsBuildMode(t *testing.T) {
-	baseHint := "keys: 0-4 select | WASD target | Enter send | Esc clear | b/t build"
+	baseHint := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build"
 	for _, tc := range []struct {
 		mode BuildMode
 		want string

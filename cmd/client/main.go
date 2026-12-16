@@ -31,7 +31,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"citiesandzombies/contract"
@@ -123,7 +122,7 @@ func main() {
 			if tx != nil {
 				tx.Header(seed, *waveGrowthFlag, snap)
 				if len(keys) > 0 || len(cmds) > 0 || restart {
-					tx.Input(snap.Tick, describeKeys(keys), describeCmds(cmds), restart)
+					tx.Input(snap.Tick, cmds, restart, snap)
 				}
 			}
 
@@ -185,28 +184,6 @@ func findUnitPos(snap contract.WorldSnapshot, id int64) (contract.Vec2, bool) {
 		}
 	}
 	return contract.Vec2{}, false
-}
-
-// describeKeys renders raw input bytes for the log trace: quoted escapes
-// when present, "-" when the frame had no keys.
-func describeKeys(b []byte) string {
-	if len(b) == 0 {
-		return "-"
-	}
-	return fmt.Sprintf("%q", string(b))
-}
-
-// describeCmds renders the commands a frame produced for the log trace:
-// "name(x,y)" joined by spaces, "-" when none.
-func describeCmds(cmds []contract.Command) string {
-	if len(cmds) == 0 {
-		return "-"
-	}
-	parts := make([]string, 0, len(cmds))
-	for _, c := range cmds {
-		parts = append(parts, fmt.Sprintf("%s(%d,%d)", commandName(c.Type), c.Target.X, c.Target.Y))
-	}
-	return strings.Join(parts, " ")
 }
 
 // commandName maps a CommandType to its log vocabulary.

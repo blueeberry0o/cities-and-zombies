@@ -58,10 +58,21 @@ func runExpand(inPath, outPath string) error {
 	return Expand(f, out)
 }
 
+// cmdTypeByName maps the log's cmd= vocabulary back to command types.
+var cmdTypeByName = map[string]contract.CommandType{
+	"move":        contract.CmdMoveTo,
+	"attack-move": contract.CmdAttackMove,
+	"attack":      contract.CmdAttack,
+	"build":       contract.CmdBuild,
+	"select":      contract.CmdSelect,
+	"tower":       contract.CmdBuildTower,
+}
+
 // inputEvent is one parsed input-trace line of a minimal log.
 type inputEvent struct {
 	tick    int64
 	keys    []byte
+	cmds    []contract.Command
 	restart bool
 }
 
@@ -141,6 +152,11 @@ func Expand(r io.Reader, w io.Writer) error {
 		for tick := int64(1); tick <= seg.max; tick++ {
 			var cmds []contract.Command
 			for _, ev := range seg.byTick[tick] {
+				if len(ev.cmds) > 0 {
+					// New-format line: commands recorded structurally.
+					cmds = append(cmds, ev.cmds...)
+					continue
+				}
 				c, _ := input.Feed(ev.keys)
 				cmds = append(cmds, c...)
 			}
@@ -245,6 +261,29 @@ func parseInputLine(line string) (inputEvent, bool) {
 			ev.keys = []byte(s)
 		case strings.HasPrefix(f, "restart="):
 			ev.restart = strings.TrimPrefix(f, "restart=") == "true"
+		case strings.HasPrefix(f, "cmd="):
+			name := strings.TrimPrefix(f, "cmd=")
+			ty, ok := cmdTypeByName[name]
+			if !ok {
+				return inputEvent{}, false
+			}
+			ev.cmds = append(ev.cmds, contract.Command{Type: ty})
+		case strings.HasPrefix(f, "target="):
+			v := strings.Trim(strings.TrimPrefix(f, "target="), "()")
+			xs, ys, ok := strings.Cut(v, ",")
+			if !ok {
+				return inputEvent{}, false
+			}
+			x, err1 := strconv.ParseInt(xs, 10, 32)
+			y, err2 := strconv.ParseInt(ys, 10, 32)
+			if err1 != nil || err2 != nil || len(ev.cmds) == 0 {
+				return inputEvent{}, false
+			}
+			ev.cmds[len(ev.cmds)-1].Target = contract.Vec2{X: int32(x), Y: int32(y)}
+		case strings.HasPrefix(f, "entity="):
+			if n, err := strconv.ParseInt(strings.TrimPrefix(f, "entity="), 10, 64); err == nil && len(ev.cmds) > 0 {
+				ev.cmds[len(ev.cmds)-1].Entity = n
+			}
 		}
 	}
 	return ev, ok

@@ -23,6 +23,8 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"citiesandzombies/contract"
 	"citiesandzombies/game"
@@ -98,11 +100,12 @@ func (t *TxLogger) Header(seed int64, growth float64, snap contract.WorldSnapsho
 	_ = t.w.Flush()
 }
 
-// Input appends one input-trace line: the tick at which input was
-// consumed, the raw key bytes as seen by the state machine, the commands
-// they produced and the restart latch. keys and cmds are pre-rendered by
-// the caller ("-" when empty).
-func (t *TxLogger) Input(tick int64, keys, cmds string, restart bool) {
+// Input appends one input-trace line per play-affecting event (user
+// request 2026-12-16: cursor moves are NOT logged — they change no game
+// state; build and tower events carry target=(x,y); move commands carry
+// source=(x,y) and target=(x,y); the restart marker line carries
+// restart=true). Lines are keyed by field name so parsers stay stable.
+func (t *TxLogger) Input(tick int64, cmds []contract.Command, restart bool, snap contract.WorldSnapshot) {
 	if t.disabled {
 		return
 	}
@@ -111,13 +114,100 @@ func (t *TxLogger) Input(tick int64, keys, cmds string, restart bool) {
 		t.disabled = true
 		return
 	}
-	// keys is already rendered by the caller (describeKeys quotes it);
-	// Input writes the field verbatim.
-	line := fmt.Sprintf("input tick=%d keys=%s cmds=%s restart=%t\n",
-		tick, keys, cmds, restart)
-	fmt.Fprint(t.w, line)
-	t.written += int64(len(line))
+	for _, c := range cmds {
+		t.writeInput(t.renderInput(tick, c, false, snap))
+	}
+	if restart {
+		t.writeInput(t.renderInput(tick, contract.Command{}, true, snap))
+	}
+}
+
+// writeInput appends one rendered input line (newline-terminated),
+// accounting for the size cap.
+func (t *TxLogger) writeInput(line string) {
+	fmt.Fprintln(t.w, line)
+	t.written += int64(len(line) + 1)
 	_ = t.w.Flush()
+}
+
+// renderInput renders one input-trace line: "input tick=N cmd=NAME
+// [source=(x,y) ]target=(x,y) [entity=E]" for a command, or
+// "input tick=N restart=true" for the restart marker.
+func (t *TxLogger) renderInput(tick int64, c contract.Command, restart bool, snap contract.WorldSnapshot) string {
+	var b strings.Builder
+	b.WriteString("input tick=")
+	b.WriteString(strconv.FormatInt(tick, 10))
+	if restart {
+		b.WriteString(" restart=true")
+		return b.String()
+	}
+	b.WriteString(" cmd=")
+	b.WriteString(cmdName(c.Type))
+	if c.Type == contract.CmdMoveTo {
+		src := moveSource(c, snap)
+		b.WriteString(" source=(")
+		b.WriteString(strconv.FormatInt(int64(src.X), 10))
+		b.WriteString(",")
+		b.WriteString(strconv.FormatInt(int64(src.Y), 10))
+		b.WriteString(")")
+	}
+	b.WriteString(" target=(")
+	b.WriteString(strconv.FormatInt(int64(c.Target.X), 10))
+	b.WriteString(",")
+	b.WriteString(strconv.FormatInt(int64(c.Target.Y), 10))
+	b.WriteString(")")
+	if c.Entity != 0 {
+		b.WriteString(" entity=")
+		b.WriteString(strconv.FormatInt(c.Entity, 10))
+	}
+	return b.String()
+}
+
+// cmdName maps a command type to its log vocabulary.
+func cmdName(t contract.CommandType) string {
+	switch t {
+	case contract.CmdMoveTo:
+		return "move"
+	case contract.CmdAttackMove:
+		return "attack-move"
+	case contract.CmdAttack:
+		return "attack"
+	case contract.CmdBuild:
+		return "build"
+	case contract.CmdSelect:
+		return "select"
+	case contract.CmdBuildTower:
+		return "tower"
+	default:
+		return fmt.Sprintf("cmd%d", uint8(t))
+	}
+}
+
+// moveSource returns the origin cell of a move command: the commanded
+// unit's cell for a per-unit command, the centroid (floored) of the live
+// units for a group command, (-1,-1) when no units are alive.
+func moveSource(c contract.Command, snap contract.WorldSnapshot) contract.Vec2 {
+	if c.Entity != 0 {
+		for _, e := range snap.Entities {
+			if e.ID == c.Entity && e.Kind == contract.KindUnit {
+				return e.Pos
+			}
+		}
+		return contract.Vec2{X: -1, Y: -1}
+	}
+	var sx, sy int64
+	n := int64(0)
+	for _, e := range snap.Entities {
+		if e.Kind == contract.KindUnit {
+			sx += int64(e.Pos.X)
+			sy += int64(e.Pos.Y)
+			n++
+		}
+	}
+	if n == 0 {
+		return contract.Vec2{X: -1, Y: -1}
+	}
+	return contract.Vec2{X: int32(sx / n), Y: int32(sy / n)}
 }
 
 // AddState folds one tick's snapshot into the run's state-hash chain (no-op
