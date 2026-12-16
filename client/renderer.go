@@ -102,10 +102,11 @@ type ANSI struct {
 	// the cursor cell's depth, so stack semantics can be checked against
 	// the glyphs during playtesting.
 	Debug bool
-	// BuildMode is the active Story 6 placement mode (none/wall/tower).
-	// When set, the hint line carries a " [build:wall]" / " [build:tower]"
-	// suffix so the player knows the mode. Plain text, one line, like the
-	// rest of the hint. cmd/client mirrors InputState.BuildMode() each frame.
+	// BuildMode is the active Story 6 placement mode (none/wall/tower/
+	// demolish). When set, the hint line carries a " [build:wall]" /
+	// " [build:tower]" / " [demolish]" suffix so the player knows the
+	// mode. Plain text, one line, like the rest of the hint. cmd/client
+	// mirrors InputState.BuildMode() each frame.
 	BuildMode BuildMode
 	// buf is the per-frame scratch buffer; frames are composed in it and
 	// written to w in a single Write (one syscall per frame, DESIGN.md §4).
@@ -309,10 +310,15 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	// Keymap hint (user-directed key flow): plain text, extra output below
 	// the grid — never part of it. Always shown: the key map never changes.
 	// In a Story 6 build mode the hint carries the mode suffix (e.g.
-	// " [build:wall]") so the placement mode is visible in one line.
-	b.WriteString("\nkeys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build")
+	// " [build:wall]") so the placement mode is visible in one line; in
+	// demolish mode it carries " [demolish]".
+	b.WriteString("\nkeys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build | x demolish")
 	if mode := a.BuildMode.String(); mode != "" {
-		b.WriteString(" [build:" + mode + "]")
+		if a.BuildMode == BuildDemolish {
+			b.WriteString(" [demolish]")
+		} else {
+			b.WriteString(" [build:" + mode + "]")
+		}
 	}
 	if a.Debug {
 		// Verification line (user request 2026-12-16): stack-depth

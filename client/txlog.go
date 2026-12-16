@@ -178,6 +178,8 @@ func cmdName(t contract.CommandType) string {
 		return "select"
 	case contract.CmdBuildTower:
 		return "tower"
+	case contract.CmdDemolish:
+		return "demolish"
 	default:
 		return fmt.Sprintf("cmd%d", uint8(t))
 	}

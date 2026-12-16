@@ -163,6 +163,34 @@ func TestTxLoggerInflationGuard(t *testing.T) {
 	}
 }
 
+// TestTxLoggerDemolishCommand: the demolish mode's command renders as a
+// structured input line (cmd=demolish target=(x,y)); no source/entity
+// (removal carries neither), so the line is stable and replayable.
+func TestTxLoggerDemolishCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{Width: 10, Height: 5, Tick: 3}
+	tl.Header(42, 2.0, snap)
+	tl.Input(3, []contract.Command{{Type: contract.CmdDemolish, Target: contract.Vec2{X: 4, Y: 2}}}, false, snap)
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("log lines = %d, want 2 (header + one input event): %q", len(lines), lines)
+	}
+	if lines[1] != "input tick=3 cmd=demolish target=(4,2)" {
+		t.Errorf("demolish input line = %q", lines[1])
+	}
+}
+
 // TestTxLoggerInputNoCursorLines: cursor movement produces no input line —
 // only play-affecting events are logged (user request 2026-12-16).
 func TestTxLoggerInputNoCursorLines(t *testing.T) {

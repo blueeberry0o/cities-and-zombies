@@ -66,6 +66,7 @@ var cmdTypeByName = map[string]contract.CommandType{
 	"build":       contract.CmdBuild,
 	"select":      contract.CmdSelect,
 	"tower":       contract.CmdBuildTower,
+	"demolish":    contract.CmdDemolish,
 }
 
 // inputEvent is one parsed input-trace line of a minimal log.

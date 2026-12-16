@@ -20,6 +20,9 @@
 //     mode: unit selection is unaffected by the build mode.
 //   - 't'                toggle tower-build mode (Story 6; Enter emits
 //     contract.CmdBuildTower at the cursor)
+//   - 'x'                toggle demolish mode (Story 6 demolish; Enter
+//     emits contract.CmdDemolish at the cursor). Digits keep working in
+//     every mode: unit selection is unaffected by the mode.
 //   - game over screen: any printable byte or Enter restarts the run
 //     (Story 4 behavior, preserved; it wins over build modes)
 //
@@ -46,15 +49,21 @@ const (
 	BuildWall
 	// BuildTower: Enter sends contract.CmdBuildTower at the cursor.
 	BuildTower
+	// BuildDemolish: Enter sends contract.CmdDemolish at the cursor
+	// (Story 6 demolish).
+	BuildDemolish
 )
 
-// String names the mode for the renderer hint line: "", "wall", "tower".
+// String names the mode for the renderer hint line: "", "wall",
+// "tower", "demolish".
 func (m BuildMode) String() string {
 	switch m {
 	case BuildWall:
 		return "wall"
 	case BuildTower:
 		return "tower"
+	case BuildDemolish:
+		return "demolish"
 	}
 	return ""
 }
@@ -92,10 +101,11 @@ type InputState struct {
 	// Both are client-side planning state the simulation never sees.
 	units    []int64
 	selected int64
-	// buildMode is the Story 6 placement mode (none/wall/tower):
-	// client-side planning state the simulation never sees. 'b'/'t' toggle
-	// into the matching mode, Esc cancels it, Enter emits the matching
-	// build command at the cursor while keeping the mode.
+	// buildMode is the Story 6 placement mode (none/wall/tower/demolish):
+	// client-side planning state the simulation never sees. 'b'/'t' enter
+	// the matching build mode, 'x' enters demolish mode, Esc cancels,
+	// Enter emits the matching command at the cursor while keeping the
+	// mode.
 	buildMode BuildMode
 }
 
@@ -147,8 +157,8 @@ func (s *InputState) SetUnits(ids []int64) {
 func (s *InputState) SelectedID() int64 { return s.selected }
 
 // BuildMode returns the active placement mode (Story 6): BuildNone, or the
-// wall/tower mode entered with 'b'/'t'. cmd/client reads it each frame for
-// the renderer hint line.
+// wall/tower mode entered with 'b'/'t' or the demolish mode entered with
+// 'x'. cmd/client reads it each frame for the renderer hint line.
 func (s *InputState) BuildMode() BuildMode { return s.buildMode }
 
 // hasUnit reports whether id is in the live unit list.
@@ -183,10 +193,12 @@ func (s *InputState) selectDigit(b byte) {
 //   - WASD / arrows move the target cursor (clamped to the grid).
 //   - 'b' / 't' toggle wall- / tower-build mode (pressing the same key
 //     again cancels back to none; the other key switches modes).
+//   - 'x' toggles the demolish mode (Story 6 demolish; pressing 'x' again
+//     cancels back to none; 'b'/'t' switch into a build mode).
 //   - Enter sends the move-to command at the cursor for the selection, or
-//     the matching build command when a build mode is active (the mode is
-//     KEPT: rapid placement); on the game-over screen it requests a restart
-//     instead (the Story 4 rule wins over build modes).
+//     the matching command when a mode is active (the mode is KEPT: rapid
+//     placement/removal); on the game-over screen it requests a restart
+//     instead (the Story 4 rule wins over modes).
 //   - a lone Esc cancels the build mode when one is active, otherwise
 //     clears the selection.
 //   - arrow sequences (ESC [ A-D) move the cursor (user request
@@ -236,9 +248,11 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 			s.toggleBuildMode(BuildWall)
 		case b == 't' && !s.gameOver:
 			s.toggleBuildMode(BuildTower)
-		case b == 'b', b == 't':
+		case b == 'x' && !s.gameOver:
+			s.toggleBuildMode(BuildDemolish)
+		case b == 'b', b == 't', b == 'x':
 			// Game-over screen: every printable byte is the Story 4
-			// restart signal, build modes included.
+			// restart signal, modes included.
 			restart = true
 		case b == 'w', b == 'a', b == 's', b == 'd':
 			s.moveCursor(keyVec(b))
@@ -251,11 +265,17 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 				// Story 4 restart rule wins over build modes.
 				restart = true
 			} else if s.buildMode != BuildNone {
-				// Story 6: place the structure at the cursor and KEEP
-				// the mode (rapid placement).
-				cmdType := contract.CmdBuild
-				if s.buildMode == BuildTower {
+				// Story 6: place the structure at the cursor (or demolish
+				// it, demolish mode) and KEEP the mode (rapid
+				// placement/removal).
+				var cmdType contract.CommandType
+				switch s.buildMode {
+				case BuildTower:
 					cmdType = contract.CmdBuildTower
+				case BuildDemolish:
+					cmdType = contract.CmdDemolish
+				default:
+					cmdType = contract.CmdBuild
 				}
 				cmds = append(cmds, contract.Command{
 					Type:   cmdType,
@@ -280,7 +300,7 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 	return cmds, restart
 }
 
-// toggleBuildMode applies the 'b'/'t' hotkeys: pressing the mode's own key
+// toggleBuildMode applies the 'b'/'t'/'x' hotkeys: pressing the mode's own key
 // again cancels back to BuildNone (the normal move-to flow); pressing the
 // other key switches modes directly.
 func (s *InputState) toggleBuildMode(m BuildMode) {

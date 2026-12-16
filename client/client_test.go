@@ -570,7 +570,7 @@ func TestStatusLineBothModes(t *testing.T) {
 			}
 			// The status line must survive as extra output after the
 			// grid (the keymap hint trails it), not part of it.
-			wantHint := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build"
+			wantHint := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build | x demolish"
 			if !strings.HasSuffix(out.String(), wantHint+"\x1b[0m\x1b[?25h") {
 				t.Error("frame must end with keymap hint, reset + cursor show")
 			}

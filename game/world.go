@@ -305,6 +305,26 @@ func (w *World) isBlocking(i int) bool {
 	return k == contract.KindWall || k == contract.KindTower
 }
 
+// removeStructure implements the CmdDemolish command (Story 6 demolish):
+// it removes a PLAYER-built structure — a wall or a tower — at (x, y),
+// resetting the cell to empty ground and marking the flow field dirty so
+// the next tick re-paths (same rule as a structure being chewed away).
+// Only wall/tower cells are removable: city cells (and any other cell —
+// empty ground, zombies, units, unknown kinds) are untouched no-ops.
+// Returns true when a structure was actually removed.
+func (w *World) removeStructure(x, y int) bool {
+	if x < 0 || x >= Width || y < 0 || y >= Height {
+		return false
+	}
+	i := y*Width + x
+	if w.cells[i].Kind != contract.KindWall && w.cells[i].Kind != contract.KindTower {
+		return false
+	}
+	w.cells[i] = contract.CellState{}
+	w.dirty = true
+	return true
+}
+
 // chew applies the Story 3 chew rule (extended by Story 6 to towers): a
 // zombie whose best step is a blocking structure removes 1 HP from that
 // structure per tick; at 0 the structure becomes empty ground and the flow
@@ -433,12 +453,13 @@ func (w *World) moveZombies() {
 }
 
 // Step advances the simulation exactly one tick and returns the resulting
-// snapshot. Order within a tick: freeze check -> commands (walls, group
-// move-to) -> flow-field rebuild when dirty -> wave spawns -> zombie
-// movement (flow-field march) -> aggro decisions -> aggro chase -> unit
-// movement -> city siege + unit combat -> entity-view sync -> snapshot
-// publish. Commands other than CmdBuild/CmdBuildTower/CmdMoveTo are ignored
-// (Story 6 wires tower placement).
+// snapshot. Order within a tick: freeze check -> commands (walls, towers,
+// demolish, group move-to) -> flow-field rebuild when dirty -> wave
+// spawns -> zombie movement (flow-field march) -> aggro decisions -> aggro
+// chase -> unit movement -> city siege + unit combat -> entity-view sync ->
+// snapshot publish. Commands other than CmdBuild/CmdBuildTower/CmdDemolish/
+// CmdMoveTo are ignored (Story 6 wires tower placement, Story 6 demolish
+// wires structure removal).
 func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 	// Story 4 game-over freeze: once the city pool hits 0 the simulation
 	// stops — no waves, no movement, no damage. Step keeps returning the
@@ -460,6 +481,8 @@ func (w *World) Step(cmds []contract.Command) contract.WorldSnapshot {
 			w.placeWall(int(c.Target.X), int(c.Target.Y))
 		case c.Type == contract.CmdBuildTower:
 			w.placeTower(int(c.Target.X), int(c.Target.Y))
+		case c.Type == contract.CmdDemolish:
+			w.removeStructure(int(c.Target.X), int(c.Target.Y))
 		case c.Type == contract.CmdMoveTo && c.Entity == 0:
 			// Story 5 group command: every unit receives the destination.
 			w.setUnitDestinations(c.Target)

@@ -305,7 +305,7 @@ func TestCursorOverlayRendersPlusOnCell(t *testing.T) {
 			if n := countRuns(strings.Join(grid, "\n"), "+"); n != 0 {
 				t.Errorf("grid '+' glyphs = %d, want 0 (the cursor no longer stamps '+')", n)
 			}
-			wantHint := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build"
+			wantHint := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build | x demolish"
 			if lines[5] != wantStatusLine(hudSnapshot{tick: 1}) || lines[6] != wantHint {
 				t.Errorf("status/hint tail = %q, %q", lines[5], lines[6])
 			}
@@ -680,6 +680,139 @@ func TestInputResetCursorClearsBuildMode(t *testing.T) {
 	}
 }
 
+// TestInputDemolishMode: 'x' enters demolish mode; Enter emits
+// contract.CmdDemolish at the cursor and KEEPS the mode (rapid removal);
+// WASD moves the placement cursor inside the mode; 'x' toggles back to
+// none; 'b' switches into build mode; Esc cancels back to the move-to flow.
+func TestInputDemolishMode(t *testing.T) {
+	s := NewInputState(10, 5)
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("initial build mode = %v, want none", s.BuildMode())
+	}
+	// 'x' enters demolish mode with no command emitted.
+	if cmds, _ := s.Feed([]byte("x")); len(cmds) != 0 {
+		t.Fatalf("'x' emitted cmds %+v, want none", cmds)
+	}
+	if got := s.BuildMode(); got != BuildDemolish {
+		t.Fatalf("after 'x': build mode = %v, want demolish", got)
+	}
+	// WASD moves the cursor inside the mode.
+	s.Feed([]byte("d"))
+	if want := (contract.Vec2{X: 6, Y: 2}); s.Cursor != want {
+		t.Fatalf("cursor in demolish mode = %+v, want %+v", s.Cursor, want)
+	}
+	// Enter emits CmdDemolish at the cursor and keeps the mode.
+	cmds, restart := s.Feed([]byte("\r\r")) // two Enters: mode kept
+	if restart {
+		t.Fatal("Enter in demolish mode requested restart")
+	}
+	wantCmd := []contract.Command{
+		{Type: contract.CmdDemolish, Target: contract.Vec2{X: 6, Y: 2}},
+		{Type: contract.CmdDemolish, Target: contract.Vec2{X: 6, Y: 2}}, // mode kept
+	}
+	if !equalCmds(cmds, wantCmd) {
+		t.Fatalf("Enter in demolish mode = %+v, want %+v", cmds, wantCmd)
+	}
+	if s.BuildMode() != BuildDemolish {
+		t.Fatalf("mode not kept after Enter: %v", s.BuildMode())
+	}
+	// 'b' switches directly into wall mode (demolish does not persist).
+	if cmds, _ := s.Feed([]byte("b")); len(cmds) != 0 {
+		t.Fatalf("'b' emitted cmds %+v, want none", cmds)
+	}
+	if got := s.BuildMode(); got != BuildWall {
+		t.Fatalf("after 'b' in demolish mode: build mode = %v, want wall", got)
+	}
+	// Pressing the demolish key again toggles back to none (via 'x').
+	s.Feed([]byte("x")) // from wall mode into demolish mode
+	if got := s.BuildMode(); got != BuildDemolish {
+		t.Fatalf("after 'x' in wall mode: build mode = %v, want demolish", got)
+	}
+	s.Feed([]byte("x")) // toggles back
+	if got := s.BuildMode(); got != BuildNone {
+		t.Fatalf("after toggle 'x': build mode = %v, want none", got)
+	}
+}
+
+// TestInputDemolishModeEscCancels: a lone Esc cancels demolish mode; Enter
+// afterwards behaves as the normal move-to flow.
+func TestInputDemolishModeEscCancels(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.Feed([]byte("x"))
+	if s.BuildMode() != BuildDemolish {
+		t.Fatalf("build mode = %v, want demolish", s.BuildMode())
+	}
+	// A lone ESC arms; the next byte resolves the pending state.
+	s.Feed([]byte{0x1b})
+	if s.BuildMode() != BuildDemolish {
+		t.Fatal("ESC alone must not cancel yet (pending)")
+	}
+	s.Feed([]byte("x")) // resolves as lone Esc: cancels the demolish mode
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("build mode after Esc+x = %v, want none", s.BuildMode())
+	}
+	cmds, _ := s.Feed([]byte("\r"))
+	if !equalCmds(cmds, []contract.Command{
+		{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}},
+	}) {
+		t.Fatalf("Enter after Esc = %+v, want move-to", cmds)
+	}
+}
+
+// TestInputDemolishDigitsWork: digits 0-4 select units inside demolish
+// mode — unit selection is independent of the mode.
+func TestInputDemolishDigitsWork(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetUnits([]int64{7, 8, 9})
+	s.Feed([]byte("x"))
+	s.Feed([]byte{'2'})
+	if got := s.SelectedID(); got != 8 {
+		t.Fatalf("digit 2 in demolish mode: selected = %d, want 8", got)
+	}
+	s.Feed([]byte{'0'})
+	if got := s.SelectedID(); got != 0 {
+		t.Fatalf("digit 0 in demolish mode: selected = %d, want 0", got)
+	}
+}
+
+// TestInputDemolishGameOverRestartWins: on the game-over screen the Story 4
+// restart rule wins — 'x' and Enter restart even while demolish mode would
+// otherwise be active.
+func TestInputDemolishGameOverRestartWins(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetGameOver(true)
+	if _, restart := s.Feed([]byte("x")); !restart {
+		t.Fatal("printable 'x' on game-over screen must restart")
+	}
+	s2 := NewInputState(10, 5)
+	s2.SetGameOver(true)
+	if _, r := s2.Feed([]byte("x")); !r {
+		t.Fatal("'x' on game-over screen must restart (demolish mode is not entered)")
+	}
+	cmds, restart := s2.Feed([]byte("\r"))
+	if !restart {
+		t.Fatal("Enter on game-over screen with demolish mode active must restart")
+	}
+	if len(cmds) != 0 {
+		t.Fatalf("game-over Enter emitted cmds %+v, want none", cmds)
+	}
+}
+
+// TestInputDemolishResetCursorClears: a restart re-centers the cursor and
+// clears the demolish mode: a fresh run begins in the normal move-to flow.
+func TestInputDemolishResetCursorClears(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.Feed([]byte("x"))
+	s.Feed([]byte("a"))
+	s.ResetCursor()
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("build mode after ResetCursor = %v, want none", s.BuildMode())
+	}
+	if want := (contract.Vec2{X: 5, Y: 2}); s.Cursor != want {
+		t.Fatalf("cursor after reset = %+v, want %+v", s.Cursor, want)
+	}
+}
+
 // TestRendererTowerGlyphNoColor: in NO_COLOR mode tower cells render as
 // 'T' (walls stay a space, as before); the glyph is distinct from every
 // other no-color shape.
@@ -739,10 +872,10 @@ func TestRendererTowerColorDistinct(t *testing.T) {
 }
 
 // TestRendererHintLineShowsBuildMode: with BuildMode set, the hint line
-// carries the " [build:wall]" / " [build:tower]" suffix (one line, plain
-// text); with none, the hint is unchanged.
+// carries the " [build:wall]" / " [build:tower]" / " [demolish]" suffix
+// (one line, plain text); with none, the hint is unchanged.
 func TestRendererHintLineShowsBuildMode(t *testing.T) {
-	baseHint := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build"
+	baseHint := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build | x demolish"
 	for _, tc := range []struct {
 		mode BuildMode
 		want string
@@ -750,6 +883,7 @@ func TestRendererHintLineShowsBuildMode(t *testing.T) {
 		{BuildNone, baseHint},
 		{BuildWall, baseHint + " [build:wall]"},
 		{BuildTower, baseHint + " [build:tower]"},
+		{BuildDemolish, baseHint + " [demolish]"},
 	} {
 		var out bytes.Buffer
 		r := newColorRenderer(&out)

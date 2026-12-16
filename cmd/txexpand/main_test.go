@@ -126,6 +126,11 @@ func TestParseInputLineNewFormat(t *testing.T) {
 	if !ok || !ev.restart {
 		t.Fatalf("restart line did not parse: %+v", ev)
 	}
+	ev, ok = parseInputLine("input tick=9 cmd=demolish target=(4,2)")
+	if !ok || len(ev.cmds) != 1 || ev.cmds[0].Type != contract.CmdDemolish ||
+		ev.cmds[0].Target != (contract.Vec2{X: 4, Y: 2}) {
+		t.Fatalf("new-format demolish line did not parse: %+v", ev)
+	}
 	ev, ok = parseInputLine("input tick=8 keys=\"w\" cmds=- restart=false")
 	if !ok || string(ev.keys) != "w" || len(ev.cmds) != 0 {
 		t.Fatalf("legacy keys line did not parse: %+v", ev)

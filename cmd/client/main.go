@@ -9,10 +9,13 @@
 // cursor; Enter confirms → a group contract.CmdMoveTo; Esc cancels) and
 // the Story 6 build modes ('b' wall / 't' tower: Enter emits
 // contract.CmdBuild / contract.CmdBuildTower at the cursor, keeping the
+// mode; Esc cancels back to the move-to flow) and the Story 6 demolish
+// mode ('x': Enter emits contract.CmdDemolish at the cursor, keeping the
 // mode; Esc cancels back to the move-to flow). The cursor is client-side
 // presentation state only (it lives in client.InputState; the simulation
 // never sees it) — the commands are built there and handed to game.Step
-// here, which applies them (build commands place structure cells).
+// here, which applies them (build commands place structure cells,
+// demolish commands remove them).
 //
 // Exit is Ctrl-C: the loop installs a SIGINT handler that restores the
 // cursor and quits cleanly. The game-over restart rule is unchanged (Story
@@ -199,6 +202,8 @@ func commandName(t contract.CommandType) string {
 		return "build"
 	case contract.CmdBuildTower:
 		return "build-tower"
+	case contract.CmdDemolish:
+		return "demolish"
 	case contract.CmdSelect:
 		return "select"
 	default:

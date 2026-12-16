@@ -44,7 +44,8 @@ type Command struct {
 }
 
 // CommandType enumerates the v1 command vocabulary (STORIES.md Story 0:
-// move, attack, build, select).
+// move, attack, build, select) plus the Story 6 build modes and the
+// Story 6 demolish mode.
 type CommandType uint8
 
 const (
@@ -54,6 +55,10 @@ const (
 	CmdBuild
 	CmdSelect
 	CmdBuildTower
+	// CmdDemolish removes a player-built structure (wall or tower) at the
+	// target cell. Only wall/tower cells are removable; anything else is a
+	// no-op (Story 6 demolish, appended per the append-only rule).
+	CmdDemolish
 )
 
 // EntityView is a read-only projection of one entity for rendering. The sim

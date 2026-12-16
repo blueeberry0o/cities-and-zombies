@@ -183,6 +183,7 @@
 - [x] [SIM] Flow-field recompute on structure change
 - [x] [SIM] Tower auto-attack (radius, DPS, target selection)
 - [x] [CLIENT] Build mode (cursor, hotkey, placement feedback)
+- [x] [SIM]+[CLIENT] Demolish mode ('x' hotkey, removal of player-built wall/tower at cursor) — mechanics unit-tested (removal, no-op cases, command path); user playtest pending
 - [ ] [OVERVIEW] Playtest: "does shaping the battlefield feel meaningful?"
 
 ---
