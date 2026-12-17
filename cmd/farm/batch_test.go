@@ -26,18 +26,18 @@ type referenceEnv struct {
 	tick   int64
 }
 
-func newReference(t *testing.T, slot int, seed, horizon, actInterval int64) *referenceEnv {
+func newReference(t *testing.T, p Params) *referenceEnv {
 	t.Helper()
-	w := game.NewGame(seed)
-	w.SetWaveGrowth(game.WaveGrowth)
-	w.SetWaveInterval(game.WaveInterval)
-	w.SetScoreWeight(game.ScoreWeight)
+	w := game.NewGame(p.Seed)
+	w.SetWaveGrowth(p.WaveGrowth)
+	w.SetWaveInterval(p.WaveInterval)
+	w.SetScoreWeight(p.ScoreWeight)
 	d := game.NewStateHasher(game.Width, game.Height)
 	d.Add(0, w.Snapshot())
 	return &referenceEnv{world: w, digest: d, tick: 0}
 }
 
-// catchUp nil-steps the reference to the given tick (no decisions in between:
+// catchUpTo nil-steps the reference to the given tick (no decisions in between:
 // the same protocol exchange applies the decisions outside catch-up).
 func (r *referenceEnv) catchUpTo(tick int64) {
 	for r.tick < tick {
@@ -92,51 +92,54 @@ func TestBatchMatchesIndividualEpisodes(t *testing.T) {
 	}
 
 	refs := make(map[int]*referenceEnv)
-	lastSeq := int64(0)
 
 	for batchNum := 0; batchNum < 3; batchNum++ {
-		b := waitBatch(t, io, lastSeq)
-		lastSeq = b.BatchSeq
-		if b.Count != 64 {
-			t.Fatalf("batch %d count = %d, want 64", batchNum, b.Count)
+		b := waitBatch(t, io, batchNum+1)
+		if len(b.EnvIDs) != 64 {
+			t.Fatalf("batch %d env count = %d, want 64", batchNum, len(b.EnvIDs))
+		}
+		if len(b.SlotIndices) != 64 {
+			t.Fatalf("batch %d slot count = %d, want 64", batchNum, len(b.SlotIndices))
 		}
 		if b.SchemaVersion != game.ObsSchemaVersion {
 			t.Fatalf("batch %d schema_version = %d, want %d", batchNum, b.SchemaVersion, game.ObsSchemaVersion)
 		}
-		for i := 0; i < b.Count; i++ {
-			env := b.Envs[i]
-			ref := refs[env.EnvID]
+		for i := 0; i < len(b.EnvIDs); i++ {
+			envID := b.EnvIDs[i]
+			slotIdx := b.SlotIndices[i]
+			farmTick := f.pool[envID].tick
+			ref := refs[envID]
 			if ref == nil {
-				ref = newReference(t, env.EnvID, env.Seed, cfg.horizon, cfg.actInterval)
-				refs[env.EnvID] = ref
+				ref = newReference(t, f.pool[envID].params)
+				refs[envID] = ref
 			}
-			ref.catchUpTo(env.Tick)
-			if ref.tick != env.Tick {
-				t.Fatalf("slot %d: ref tick = %d, farm tick = %d", env.EnvID, ref.tick, env.Tick)
+			ref.catchUpTo(farmTick)
+			if ref.tick != farmTick {
+				t.Fatalf("slot %d: ref tick = %d, farm tick = %d", envID, ref.tick, farmTick)
 			}
 
-			planes, scalars, err := ring.readSlot(b.SlotBase + i)
+			planes, scalars, err := ring.readSlot(slotIdx)
 			if err != nil {
-				t.Fatalf("slot %d readSlot: %v", i, err)
+				t.Fatalf("slot %d readSlot: %v", slotIdx, err)
 			}
 			wantObs := game.EncodeObservation(ref.world.Snapshot())
 			if !planesEqual(planes, wantObs.Planes) {
-				t.Fatalf("slot %d planes diverge from individual episode", env.EnvID)
+				t.Fatalf("slot %d planes diverge from individual episode", envID)
 			}
 			if !scalarsEqual(scalars, wantObs.Scalars) {
-				t.Fatalf("slot %d scalars diverge from individual episode", env.EnvID)
+				t.Fatalf("slot %d scalars diverge from individual episode", envID)
 			}
 			if ref.digest.Hex() == "" {
-				t.Fatalf("slot %d reference digest is empty", env.EnvID)
+				t.Fatalf("slot %d reference digest is empty", envID)
 			}
 		}
 
 		// Compute the same actions the trainer would (from the ring), push them
 		// to the farm, and apply the identical actions to the references.
 		actions := actionsFor(b, ring, policy)
-		io.push(Actions{BatchSeq: b.BatchSeq, Actions: actions})
-		for i, env := range b.Envs {
-			ref := refs[env.EnvID]
+		io.push(Actions{BatchSeq: int64(batchNum + 1), Actions: actions})
+		for i, envID := range b.EnvIDs {
+			ref := refs[envID]
 			act := actionToGame(actions[i])
 			ref.applyDecision(act)
 		}

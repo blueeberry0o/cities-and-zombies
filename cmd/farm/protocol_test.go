@@ -138,30 +138,41 @@ func TestEncodeMessageNewlineSeparated(t *testing.T) {
 func TestObsBatchReadyShape(t *testing.T) {
 	msg := ObsBatchReady{
 		Type: MsgObsBatchReady, SchemaVersion: game.ObsSchemaVersion,
-		BatchSeq: 7, Count: 1, SlotBase: 0, SlotBytes: SlotBytes,
-		Envs: []EnvHeader{{EnvID: 0, EpisodeSeq: 0, Seed: 42, Tick: 4, ParamsHash: "abc"}},
+		EnvIDs:      []int{0, 1, 2},
+		SlotIndices: []int{0, 1, 2},
 	}
 	b, _ := json.Marshal(msg)
 	var back ObsBatchReady
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if back.SchemaVersion != 1 || back.BatchSeq != 7 || back.Count != 1 || back.SlotBase != 0 || back.SlotBytes != SlotBytes {
-		t.Fatalf("bad round-trip: %+v", back)
+	if back.SchemaVersion != 1 {
+		t.Fatalf("schema_version = %d, want 1", back.SchemaVersion)
 	}
-	if back.Envs[0].ParamsHash != "abc" || back.Envs[0].Tick != 4 {
-		t.Fatalf("bad env header: %+v", back.Envs[0])
+	if len(back.EnvIDs) != 3 || back.EnvIDs[0] != 0 || back.EnvIDs[2] != 2 {
+		t.Fatalf("env_ids = %+v", back.EnvIDs)
+	}
+	if len(back.SlotIndices) != 3 || back.SlotIndices[0] != 0 || back.SlotIndices[2] != 2 {
+		t.Fatalf("slot_indices = %+v", back.SlotIndices)
+	}
+	// §3a: parallel lists — lengths must stay equal.
+	if len(back.EnvIDs) != len(back.SlotIndices) {
+		t.Fatalf("env_ids and slot_indices lengths differ: %d vs %d", len(back.EnvIDs), len(back.SlotIndices))
 	}
 	// The schema version is pinned to v1 on the wire.
 	if strings.Contains(string(b), `"schema_version":11`) {
 		t.Fatal("schema_version should be 1, not 11")
+	}
+	// The §3a wire shape is exactly {type, schema_version, env_ids, slot_indices}.
+	if !strings.Contains(string(b), `"env_ids"`) || !strings.Contains(string(b), `"slot_indices"`) {
+		t.Fatalf("missing required §3a keys: %s", string(b))
 	}
 }
 
 func TestEpisodeEndShape(t *testing.T) {
 	msg := EpisodeEnd{
 		Type: MsgEpisodeEnd, SchemaVersion: game.ObsSchemaVersion,
-		EnvID: 1, EpisodeSeq: 9, Seed: 42, Ticks: 1000, Score: 123,
+		EnvID: 1, EpisodeSeq: 9, Seed: 42, Ticks: 1000, FinalScore: 123,
 		Outcome: game.OutcomeHorizon, ParamsHash: "deadbeef", Digest: "0f0e0d",
 	}
 	b, _ := json.Marshal(msg)
@@ -169,7 +180,11 @@ func TestEpisodeEndShape(t *testing.T) {
 	if err := json.Unmarshal(b, &back); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if back.Outcome != game.OutcomeHorizon || back.Digest != "0f0e0d" || back.EpisodeSeq != 9 {
+	if back.FinalScore != 123 || back.Outcome != game.OutcomeHorizon || back.Digest != "0f0e0d" || back.EpisodeSeq != 9 {
 		t.Fatalf("bad round-trip: %+v", back)
+	}
+	// §5: the wire key is final_score.
+	if !strings.Contains(string(b), `"final_score":123`) {
+		t.Fatalf("episode_end wire shape missing final_score: %s", string(b))
 	}
 }
