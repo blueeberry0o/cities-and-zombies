@@ -17,9 +17,9 @@ Modules (landed so far):
   masking     — action masking (T10): illegal-action masking
   curriculum  — PARAM-based curriculum (T11): -wavegrowth/-waveinterval ramp
   export      — observation/action tensors archival (T12): npz + safetensors, versioned
+  divergence  — command sequence + snapshots at decision points (T13): tensor diff
 
-Planned (later tasks): divergence (T13),
-protocol consumer (control-plane client + data-plane reader).
+Planned (later tasks): protocol consumer (control-plane client + data-plane reader).
 """
 
 from . import schema
