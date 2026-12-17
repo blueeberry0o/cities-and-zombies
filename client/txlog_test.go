@@ -1,6 +1,7 @@
 package client
 
 import (
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,5 +211,408 @@ func TestTxLoggerInputNoCursorLines(t *testing.T) {
 	}
 	if lines := strings.Split(strings.TrimSpace(string(data)), "\n"); len(lines) != 1 {
 		t.Fatalf("lines = %d, want 1 (header only): %q", len(lines), lines)
+	}
+}
+
+// --- Story 10 hardening: txlog invariants ---
+
+// TestTxLoggerOffEmptyPath: the "" and "off" paths disable logging — every
+// method is a no-op, Close is safe, and no file is created.
+func TestTxLoggerOffEmptyPath(t *testing.T) {
+	for _, path := range []string{"", "off"} {
+		t.Run("path="+path, func(t *testing.T) {
+			tl, err := NewTxLogger(path)
+			if err != nil {
+				t.Fatalf("NewTxLogger(%q): %v", path, err)
+			}
+			snap := contract.WorldSnapshot{Width: 4, Height: 4, Tick: 1}
+			tl.Header(42, 2.0, snap)
+			tl.Input(1, []contract.Command{{Type: contract.CmdBuild, Target: contract.Vec2{X: 1, Y: 1}}}, true, snap)
+			tl.AddState(1, snap)
+			tl.End("ctrl-c", snap)
+			if err := tl.Close(); err != nil {
+				t.Errorf("Close(%q): %v", path, err)
+			}
+		})
+	}
+}
+
+// TestTxLoggerOpenFailure: a path in a nonexistent directory fails loudly —
+// error returned, no partial logger.
+func TestTxLoggerOpenFailure(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "does-not-exist")
+	logger, err := NewTxLogger(filepath.Join(dir, "cnz-tx.log"))
+	if err == nil {
+		t.Fatal("NewTxLogger must fail on a missing directory")
+	}
+	if logger != nil {
+		t.Errorf("NewTxLogger must return nil on failure, got %+v", logger)
+	}
+}
+
+// TestTxLoggerOffAddStateNoOp: a disabled logger's AddState is a safe no-op
+// (the hash chain stays empty; no panic, no file).
+func TestTxLoggerOffAddStateNoOp(t *testing.T) {
+	tl, err := NewTxLogger("off")
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	tl.AddState(1, contract.WorldSnapshot{Tick: 1}) // must not panic
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+}
+
+// TestTxLoggerCmdNameVocabulary: every command type maps to its log
+// vocabulary, and an out-of-vocabulary type falls back to "cmd<N>".
+func TestTxLoggerCmdNameVocabulary(t *testing.T) {
+	cases := []struct {
+		ct   contract.CommandType
+		want string
+	}{
+		{contract.CmdMoveTo, "move"},
+		{contract.CmdAttackMove, "attack-move"},
+		{contract.CmdAttack, "attack"},
+		{contract.CmdBuild, "build"},
+		{contract.CmdSelect, "select"},
+		{contract.CmdBuildTower, "tower"},
+		{contract.CmdDemolish, "demolish"},
+		{contract.CommandType(77), "cmd77"},
+	}
+	for _, tc := range cases {
+		if got := cmdName(tc.ct); got != tc.want {
+			t.Errorf("cmdName(%d) = %q, want %q", tc.ct, got, tc.want)
+		}
+	}
+}
+
+// TestTxLoggerBuildCommandLine: a build event renders cmd=build with the
+// target cell and no source/entity (a wall is not bound to a unit).
+func TestTxLoggerBuildCommandLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{Width: 10, Height: 5, Tick: 4}
+	tl.Header(42, 2.0, snap)
+	tl.Input(4, []contract.Command{{Type: contract.CmdBuild, Target: contract.Vec2{X: 4, Y: 2}}}, false, snap)
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2 (header + one input line): %q", len(lines), lines)
+	}
+	if lines[1] != "input tick=4 cmd=build target=(4,2)" {
+		t.Errorf("build input line = %q", lines[1])
+	}
+}
+
+// TestTxLoggerTowerCommandLine: a tower-placement event renders cmd=tower.
+func TestTxLoggerTowerCommandLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{Width: 10, Height: 5, Tick: 4}
+	tl.Header(42, 2.0, snap)
+	tl.Input(4, []contract.Command{{Type: contract.CmdBuildTower, Target: contract.Vec2{X: 6, Y: 3}}}, false, snap)
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2: %q", len(lines), lines)
+	}
+	if lines[1] != "input tick=4 cmd=tower target=(6,3)" {
+		t.Errorf("tower input line = %q", lines[1])
+	}
+}
+
+// TestTxLoggerUnknownCommandTypeRendersCmdN: an out-of-vocabulary command
+// type renders with the "cmd<N>" fallback label (parseable, no crash).
+func TestTxLoggerUnknownCommandTypeRendersCmdN(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{Width: 10, Height: 5, Tick: 4}
+	tl.Header(42, 2.0, snap)
+	tl.Input(4, []contract.Command{{Type: contract.CommandType(77), Target: contract.Vec2{X: 2, Y: 2}}}, false, snap)
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2: %q", len(lines), lines)
+	}
+	if lines[1] != "input tick=4 cmd=cmd77 target=(2,2)" {
+		t.Errorf("unknown-type input line = %q", lines[1])
+	}
+}
+
+// TestTxLoggerInputCommandsAndRestartInOneCall: one Input call carrying
+// commands AND a restart marker writes one line per command, then the
+// restart marker last (in that order).
+func TestTxLoggerInputCommandsAndRestartInOneCall(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{Width: 10, Height: 5, Tick: 1}
+	tl.Header(42, 2.0, snap)
+	tl.Input(1, []contract.Command{
+		{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 4, Y: 2}},
+		{Type: contract.CmdBuild, Target: contract.Vec2{X: 5, Y: 3}},
+	}, true, snap)
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("lines = %d, want 4 (header + 2 commands + restart): %q", len(lines), lines)
+	}
+	if lines[1] != "input tick=1 cmd=move source=(-1,-1) target=(4,2)" {
+		t.Errorf("line 1 = %q", lines[1])
+	}
+	if lines[2] != "input tick=1 cmd=build target=(5,3)" {
+		t.Errorf("line 2 = %q", lines[2])
+	}
+	if lines[3] != "input tick=1 restart=true" {
+		t.Errorf("line 3 = %q, want the restart marker last", lines[3])
+	}
+}
+
+// TestTxLoggerPerUnitMoveEntityField: a per-unit move logs the commanded
+// unit's cell as source and carries entity=<id>.
+func TestTxLoggerPerUnitMoveEntityField(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{
+		Width: 10, Height: 5, Tick: 3,
+		Entities: []contract.EntityView{
+			{ID: 42, Kind: contract.KindUnit, Pos: contract.Vec2{X: 3, Y: 1}},
+		},
+	}
+	tl.Header(42, 2.0, snap)
+	tl.Input(3, []contract.Command{{Type: contract.CmdMoveTo, Entity: 42, Target: contract.Vec2{X: 5, Y: 2}}}, false, snap)
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2: %q", len(lines), lines)
+	}
+	if lines[1] != "input tick=3 cmd=move source=(3,1) target=(5,2) entity=42" {
+		t.Errorf("per-unit move line = %q", lines[1])
+	}
+}
+
+// TestTxLoggerGroupMoveCentroidSource: a group move logs the floored centroid
+// of the live units as source.
+func TestTxLoggerGroupMoveCentroidSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{
+		Width: 10, Height: 5, Tick: 1,
+		Entities: []contract.EntityView{
+			{ID: 1, Kind: contract.KindUnit, Pos: contract.Vec2{X: 1, Y: 1}},
+			{ID: 2, Kind: contract.KindUnit, Pos: contract.Vec2{X: 3, Y: 3}},
+		},
+	}
+	tl.Header(42, 2.0, snap)
+	tl.Input(1, []contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 9, Y: 9}}}, false, snap)
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2: %q", len(lines), lines)
+	}
+	if lines[1] != "input tick=1 cmd=move source=(2,2) target=(9,9)" {
+		t.Errorf("group move line = %q", lines[1])
+	}
+}
+
+// TestTxLoggerPerUnitMoveUnknownUnitSource: a per-unit move for a unit that
+// is not in the snapshot logs source=(-1,-1) — never panics, never lies.
+func TestTxLoggerPerUnitMoveUnknownUnitSource(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{Width: 10, Height: 5, Tick: 3} // no units
+	tl.Header(42, 2.0, snap)
+	tl.Input(3, []contract.Command{{Type: contract.CmdMoveTo, Entity: 42, Target: contract.Vec2{X: 5, Y: 2}}}, false, snap)
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2: %q", len(lines), lines)
+	}
+	if lines[1] != "input tick=3 cmd=move source=(-1,-1) target=(5,2) entity=42" {
+		t.Errorf("unknown-unit move line = %q", lines[1])
+	}
+}
+
+// TestTxLoggerEndLineHashIsLastField: the validation digest closes the end
+// line — hash= is the final field, and it is a 64-char hex sha256.
+func TestTxLoggerEndLineHashIsLastField(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	snap := contract.WorldSnapshot{
+		Width: 10, Height: 5, Tick: 7,
+		CityHP: 400, CityMaxHP: 500, AliveZombies: 3,
+		Kills: 1, Score: 2, Wave: 1,
+		Entities: []contract.EntityView{
+			{ID: 1, Kind: contract.KindUnit, Pos: contract.Vec2{X: 0, Y: 0}},
+		},
+	}
+	tl.Header(42, 2.0, snap)
+	tl.AddState(7, snap)
+	tl.End("ctrl-c", snap)
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d, want 2: %q", len(lines), lines)
+	}
+	fields := strings.Fields(lines[1])
+	last := fields[len(fields)-1]
+	if !strings.HasPrefix(last, "hash=") {
+		t.Fatalf("last field = %q, want hash=...", last)
+	}
+	hash := strings.TrimPrefix(last, "hash=")
+	if len(hash) != 64 {
+		t.Fatalf("hash length = %d, want 64", len(hash))
+	}
+	if _, err := hex.DecodeString(hash); err != nil {
+		t.Errorf("hash is not hex: %v", err)
+	}
+}
+
+// TestTxLoggerEndMarkerOnlyWrittenAtCap: once the size cap is hit, the
+// logger drops further input lines, writes the end marker exactly once
+// (reason=size) and disables itself — the log can never inflate past the
+// cap.
+func TestTxLoggerEndMarkerOnlyWrittenAtCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	tl.Header(42, 2.0, contract.WorldSnapshot{Width: 10, Height: 5})
+	tl.SetMaxBytes(40) // one input line (~50 bytes) is allowed; the rest is refused
+	for i := int64(1); i <= 10; i++ {
+		tl.Input(i, []contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: int32(i), Y: 0}}}, false, contract.WorldSnapshot{Width: 10, Height: 5})
+	}
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	inputLines := 0
+	endLines := 0
+	for _, line := range lines {
+		if strings.HasPrefix(line, "input ") {
+			inputLines++
+		}
+		if strings.HasPrefix(line, "# end") {
+			endLines++
+			if !strings.Contains(line, "reason=size") {
+				t.Errorf("end marker missing reason=size: %q", line)
+			}
+		}
+	}
+	if inputLines != 1 {
+		t.Errorf("input lines written = %d, want exactly 1 (cap 40)", inputLines)
+	}
+	if endLines != 1 {
+		t.Errorf("end marker lines = %d, want exactly 1", endLines)
+	}
+	if lines[0] != "# start seed=42 growth=2 grid=10x5 city=-" {
+		t.Errorf("header line = %q", lines[0])
+	}
+}
+
+// TestTxLoggerSetMaxBytesZeroUnlimited: SetMaxBytes(0) disables the cap —
+// every input line lands and the logger writes no end marker of its own.
+func TestTxLoggerSetMaxBytesZeroUnlimited(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cnz-tx.log")
+	tl, err := NewTxLogger(path)
+	if err != nil {
+		t.Fatalf("NewTxLogger: %v", err)
+	}
+	tl.Header(42, 2.0, contract.WorldSnapshot{Width: 10, Height: 5})
+	tl.SetMaxBytes(0)
+	for i := int64(1); i <= 5; i++ {
+		tl.Input(i, []contract.Command{{Type: contract.CmdBuild, Target: contract.Vec2{X: int32(i), Y: 0}}}, false, contract.WorldSnapshot{Width: 10, Height: 5})
+	}
+	if err := tl.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 6 {
+		t.Fatalf("lines = %d, want 6 (header + 5 inputs): %q", len(lines), lines)
+	}
+	for _, line := range lines {
+		if strings.Contains(line, "# end") || strings.Contains(line, "reason=size") {
+			t.Errorf("uncapped logger must not write an end marker: %q", line)
+		}
 	}
 }
