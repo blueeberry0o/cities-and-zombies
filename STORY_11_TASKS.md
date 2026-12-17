@@ -12,13 +12,13 @@
 
 ### Phase 1: Foundation (episode loop + observation encoder)
 
-**T1 [GO]**: Observation encoder — multi-channel plane encoding (zombie/unit/wall/tower/city-HP channels + scalars), fixed-shape tensors, batch dim = env count, schema versioned (row 71). Pure function of state, table-driven tests.
+**T1 [GO] — DONE, merged fc8c173**: Observation encoder — multi-channel plane encoding (zombie/unit/wall/tower/city-HP channels + scalars), fixed-shape tensors, batch dim = env count, schema versioned (row 71). Pure function of state, table-driven tests.
 
-**T2 [GO]**: Action decoder — contract command set (move-to, build wall/tower, demolish, skip) + per-cell targeting plane. Policy head outputs categorical over commands + spatial probability plane. Table-driven tests.
+**T2 [GO] — DONE, merged fc8c173**: Action decoder — contract command set (move-to, build wall/tower, demolish, skip) + per-cell targeting plane. Policy head outputs categorical over commands + spatial probability plane. Table-driven tests.
 
-**T3 [GO]**: Episode loop — headless (no renderer, no real-time clock), N=1000 ticks horizon, policy acts every K=5 GAME ticks, deterministic given (seed, params). Decision rate throughput-bound, not real-time (row 68).
+**T3 [GO] — DONE, merged fc8c173**: Episode loop — headless (no renderer, no real-time clock), N=1000 ticks horizon, policy acts every K=5 GAME ticks, deterministic given (seed, params). Decision rate throughput-bound, not real-time (row 68).
 
-**T4 [GO]**: Determinism guarantees — same seed + same commands = identical outcome. Extend existing determinism tests to cover episode loop. No map iteration, no clock reads, ordered entity processing (row 48).
+**T4 [GO] — DONE, merged fc8c173**: Determinism guarantees — same seed + same commands = identical outcome. Extend existing determinism tests to cover episode loop. No map iteration, no clock reads, ordered entity processing (row 48).
 
 **Dependency**: T1-T4 can run in parallel within [GO] owner. T3 depends on T1+T2 (encoder + decoder shapes).
 
