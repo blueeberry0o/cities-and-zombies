@@ -179,3 +179,63 @@ def load_safetensors(path: str | os.PathLike,
         actions_cells=np.asarray(arrays["actions_cells"], dtype=np.int64),
         rewards=np.asarray(arrays["rewards"], dtype=np.float32) if "rewards" in arrays else None,
     )
+
+
+def save_weights_safetensors(path: str | os.PathLike,
+                             arrays: dict,
+                             metadata_extra: dict | None = None) -> Path:
+    """Write a weight-tensor dict (fp32/fp16/emulated-NVFP4 codes+scales) as safetensors.
+
+    Unlike the archival ExportBundle path, this format is NOT schema-versioned:
+    weights are model-side and must remain loadable regardless of the frozen
+    observation schema. The `kind` metadata key ("weights") distinguishes this
+    archive from the observation/action ExportBundle safetensors archives.
+    Keys must be valid safetensors keys (no spaces) — validated here.
+
+    Shape contract: one numpy array per weight tensor, plus (NVFP4 emulated)
+    one flat uint8 codes array per weight tensor and one per-block float32
+    scales array per weight tensor (flat, unreshaped).
+    """
+    try:
+        from safetensors.numpy import save_file as _save_file
+    except ImportError as exc:
+        raise ImportError(
+            "safetensors export requires the `safetensors` package "
+            "(pip install safetensors); use npz instead"
+        ) from exc
+    path = Path(path)
+    for key in arrays:
+        if not isinstance(key, str) or not key or " " in key or "\x00" in key:
+            raise ValueError(f"invalid safetensors array key: {key!r}")
+        arr = np.asarray(arrays[key])
+        if arr.dtype not in (np.float32, np.float16, np.float64, np.uint8, np.int8, np.int16, np.int32, np.int64, np.uint16):
+            raise ValueError(f"unsupported dtype for weight array {key!r}: {arr.dtype}")
+    metadata = {"format": "safetensors", "kind": "weights"}
+    if metadata_extra:
+        metadata.update({str(k): str(v) for k, v in metadata_extra.items()})
+    _save_file(arrays, str(path), metadata=metadata)
+    return path
+
+
+def load_weights_safetensors(path: str | os.PathLike) -> tuple[dict, dict]:
+    """Load a weights safetensors archive. Returns (arrays, metadata).
+
+    Raises ValueError if the archive is not a weights archive or is corrupt.
+    """
+    try:
+        from safetensors.numpy import load_file as _load_file, safe_open as _safe_open
+    except ImportError as exc:
+        raise ImportError(
+            "safetensors load requires the `safetensors` package "
+            "(pip install safetensors)"
+        ) from exc
+    path = Path(path)
+    with _safe_open(str(path), framework="np") as f:
+        metadata = f.metadata() or {}
+    if metadata.get("format") != "safetensors" or metadata.get("kind") != "weights":
+        raise ValueError(
+            "not a weights safetensors archive (format/kind mismatch): "
+            f"format={metadata.get('format')!r} kind={metadata.get('kind')!r}"
+        )
+    arrays = _load_file(str(path))
+    return arrays, metadata

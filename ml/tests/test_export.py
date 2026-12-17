@@ -104,3 +104,58 @@ def test_both_formats_load_same_bundle(tmp_path):
     np.testing.assert_allclose(loaded_npz.planes, loaded_st.planes, atol=1e-6)
     np.testing.assert_allclose(loaded_npz.rewards, loaded_st.rewards, atol=1e-6)
     np.testing.assert_array_equal(loaded_npz.actions_cmd, loaded_st.actions_cmd)
+
+
+# ── weights safetensors path (T14/T15) ───────────────────────────────────────
+
+def test_weights_safetensors_round_trip(tmp_path):
+    from ml.export import load_weights_safetensors, save_weights_safetensors
+    arrays = {
+        "conv1_weight": np.array([1.0, 2.0, 3.0], dtype=np.float32),
+        "conv1_scales": np.array([0.1, 0.2], dtype=np.float32),
+        "conv1_codes": np.array([7, 6, 5, 4], dtype=np.uint8),
+    }
+    path = save_weights_safetensors(
+        tmp_path / "w.safetensors", arrays,
+        metadata_extra={"precision": "fp16", "num_params": "3"},
+    )
+    loaded, metadata = load_weights_safetensors(path)
+    assert metadata["kind"] == "weights"
+    assert metadata["format"] == "safetensors"
+    assert metadata["precision"] == "fp16"
+    assert np.array_equal(loaded["conv1_weight"], arrays["conv1_weight"])
+    assert np.array_equal(loaded["conv1_codes"], arrays["conv1_codes"])
+
+
+def test_weights_safetensors_rejects_bad_key(tmp_path):
+    from ml.export import save_weights_safetensors
+    with pytest.raises(ValueError, match="invalid safetensors array key"):
+        save_weights_safetensors(tmp_path / "w.safetensors",
+                                 {"bad key": np.zeros(4, dtype=np.float32)})
+
+
+def test_weights_safetensors_rejects_unsupported_dtype(tmp_path):
+    from ml.export import save_weights_safetensors
+    with pytest.raises(ValueError, match="unsupported dtype"):
+        save_weights_safetensors(tmp_path / "w.safetensors",
+                                 {"w": np.zeros(4, dtype=np.bool_)})
+
+
+def test_weights_archive_not_loadable_as_archival_bundle(tmp_path):
+    from ml.export import load_safetensors, save_weights_safetensors
+    path = save_weights_safetensors(
+        tmp_path / "w.safetensors",
+        {"a": np.array([1.0], dtype=np.float32)},
+        metadata_extra={"precision": "fp16"},
+    )
+    with pytest.raises(ValueError):
+        load_safetensors(path)
+
+
+def test_weights_archive_kind_guard(tmp_path):
+    # an observation/action archival bundle is NOT a weights archive
+    from ml.export import load_weights_safetensors
+    bundle = _bundle()
+    path = save_safetensors(tmp_path / "archival.safetensors", bundle)
+    with pytest.raises(ValueError, match="not a weights"):
+        load_weights_safetensors(path)
