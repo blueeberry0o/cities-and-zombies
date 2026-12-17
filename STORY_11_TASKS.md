@@ -119,8 +119,8 @@ Each wave fits comfortably in 128k. Cross-wave dependencies are explicit (shapes
 - Phase 2 (after milestone): quantization details — fp8/bf8 path on Ada, NVFP4 emulated validation (T26), real NVFP4 only on the Blackwell box.
 
 
-- Wave 5 integration T18-T26 (all owners) — paused.
+- Wave 5 integration T18-T26 (all owners) — paused. [T18 Go-side half DONE 8206db3/6a12ed9: cross-process digest determinism test cmd/farm/crossproc_test.go; T21 coverage verified intact; trainer-side halves remain paused for Wave 5.]
 - [DONE 9da3dd6, merged 6925a7c] FARM: actions-envelope parser conforms to §3b flat trainer envelope; cross-language round-trip + determinism tests in cmd/farm/xlang_test.go (856cb5b).
 - [DONE 9da3dd6] FARM: control-plane diagnostics now go to stderr; stdout is strictly JSON-lines.
-- T16 curriculum delivery mechanism (control-plane "params" message; ml/curriculum.py API is STABLE for it).
+- [IN FLIGHT — A4 throwaway agent] T16 curriculum delivery mechanism per protocol §3c (shape pinned 15e7e4e): trainer-side sender + farm-side episode-boundary applier + tests.
 - T17 eval protocol (deferred expansion material, row 72).
