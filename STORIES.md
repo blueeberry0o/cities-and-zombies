@@ -299,7 +299,7 @@
 - [x] Curriculum: PARAM-based via existing per-World knobs (-wavegrowth, -waveinterval, unit counts); grid stays fixed 200×150 (row 69) — Width/Height are compile-time constants, so true small-grid is deferred expansion material
 - [x] Export format: observation/action tensors exportable (npz/safetensors/arrow) for archival and schema versioning only — farm and trainer are colocated on the Blackwell box (row 67), so cross-machine transfer is not a v1 requirement
 - [ ] Quantization path: fp32 train → validate convergence → quantize to NVFP4 → deploy for full-size episodes (rows 65-66)
-- [ ] Divergence artifact: command sequence + state snapshots at decision points (row 76) — richer than txlog hash chain, cheaper than full transaction trace; snapshots are fixed-shape plane tensors (same schema as observations)
+- [x] Divergence artifact: command sequence + state snapshots at decision points (row 76) — richer than txlog hash chain, cheaper than full transaction trace; snapshots are fixed-shape plane tensors (same schema as observations)
 
 **Dependencies:** Stories 0-10 (all complete at tag v0.9.0)  
 **Expansion boundary:** no multiplayer, no leaderboards, no persistent score history, no eval protocol (row 72) — score is per-episode only; no MCTS (PPO first, MCTS as upgrade path); no DQN (deferred as comparison baseline); action masking is trainer-side, sim stays silent no-op (row 73); txlog hash and -statehash OFF by default for training throughput (rows 74-75, 77)
