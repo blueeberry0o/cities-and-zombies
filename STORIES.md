@@ -289,9 +289,9 @@
 **So that** the AI learns optimal strategy from outcome reward alone, not hand-written rules
 
 **Acceptance criteria:**
-- [ ] Observation encoder: multi-channel plane encoding (zombie/unit/wall/tower/city-HP channels + scalars) — fixed-shape tensors, batch dim = env count; encoded in Go (row 71), schema versioned
-- [ ] Action decoder: contract command set (move-to, build wall/tower, demolish, skip) + per-cell targeting plane — policy outputs categorical over commands + spatial probability plane; action masking in trainer (row 73)
-- [ ] Episode loop: HEADLESS (no renderer, no real-time clock), N=1000 ticks horizon, policy acts every K=5 GAME ticks, deterministic given (seed, params) — decision rate is throughput-bound, not real-time (row 68)
+- [x] Observation encoder: multi-channel plane encoding (zombie/unit/wall/tower/city-HP channels + scalars) — fixed-shape tensors, batch dim = env count; encoded in Go (row 71), schema versioned — Wave 1 merged fc8c173 (game/obs.go, 369-line test)
+- [x] Action decoder: contract command set (move-to, build wall/tower, demolish, skip) + per-cell targeting plane — policy outputs categorical over commands + spatial probability plane; action masking in trainer (row 73) — Go side merged fc8c173 (game/action.go); trainer-side masking pending Wave 3
+- [x] Episode loop: HEADLESS (no renderer, no real-time clock), N=1000 ticks horizon, policy acts every K=5 GAME ticks, deterministic given (seed, params) — decision rate is throughput-bound, not real-time (row 68) — Wave 1 merged fc8c173 (game/episode.go + determinism tests)
 - [ ] Freeze backpressure: freeze command halts the farm when the trainer buffer is full — lossless by construction (sim is pure and tick-driven: frozen = no game time elapses, nothing is lost) (row 68)
 - [ ] Policy boundary: v1 stdio/JSON-lines (farm ↔ trainer process), transport-agnostic message format (observation in, action out, episode terminates with outcome); farm and trainer colocated on Blackwell box (row 67)
 - [ ] Environment farm: cmd/farm generalized from cmd/bench — worker pool of (seed, params) worlds, batched observations (batch=64 initial), synchronous loop (farm generates batch → GPU trains → farm gets new policy → repeat)
