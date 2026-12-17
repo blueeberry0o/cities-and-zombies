@@ -16,8 +16,9 @@ Modules (landed so far):
   ppo         — PPO trainer (T9): rollout, GAE, clipped-surrogate update
   masking     — action masking (T10): illegal-action masking
   curriculum  — PARAM-based curriculum (T11): -wavegrowth/-waveinterval ramp
+  export      — observation/action tensors archival (T12): npz + safetensors, versioned
 
-Planned (later tasks): export (T12), divergence (T13),
+Planned (later tasks): divergence (T13),
 protocol consumer (control-plane client + data-plane reader).
 """
 
