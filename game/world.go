@@ -621,6 +621,15 @@ func (w *World) snapshot() contract.WorldSnapshot {
 	}
 }
 
+// Snapshot returns the current tick's published WorldSnapshot, the same
+// value a Step call hands back. The snapshot aliases the internal ping-pong
+// buffers: it is stable while it is the newest and for one tick after, so
+// consumers must not retain it across ticks (see package doc). This export
+// exists for the Story 11 episode loop (game/episode.go) and the farm seam.
+func (w *World) Snapshot() contract.WorldSnapshot {
+	return w.snapshot()
+}
+
 // DisableWaves stops the wave clock permanently (test hook: combat-rate
 // tests need a closed world where only injected zombies deal damage).
 func (w *World) DisableWaves() { w.waves.nextWaveTick = math.MaxInt64 }
