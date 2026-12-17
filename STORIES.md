@@ -308,5 +308,6 @@ Story 0 (contract)
 - Save/load
 - Multiplayer
 - AI player strategy (bench uses simple commands)
+- ML training pipeline: self-play RL policy learning (v1: single episode behind a policy boundary with the model outside the app; v2: in-process environment farm). Goal = max score, learned from outcome reward, not hand-written rules. Expansion material, discussed 2026-12-17; see DESIGN.md decisions 52-55.
 - Leaderboards / persistent score history
 - Terminal zoom/scale/minimap view (make borders + zombie waves visible on small terminals; Story 2 decision #12)
