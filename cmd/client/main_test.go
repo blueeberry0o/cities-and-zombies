@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"testing"
 
+	"citiesandzombies/client"
 	"citiesandzombies/contract"
 )
 
@@ -40,5 +41,29 @@ func TestExitReason(t *testing.T) {
 	}
 	if got := exitReason(contract.WorldSnapshot{}, "pipe-closed"); got != "pipe-closed" {
 		t.Fatalf("exitReason(alive, pipe-closed) = %q, want pipe-closed", got)
+	}
+}
+
+// TestBuildCostsReadsContractConstants pins the Story 7 wiring: the
+// injected cost map carries exactly the contract's build constants (read
+// live — no hardcoded values, so balance tuning in the contract flows
+// through without code changes), for the two paid build modes, and
+// nothing for demolish (not a paid build).
+func TestBuildCostsReadsContractConstants(t *testing.T) {
+	got := buildCosts()
+	if len(got) != 2 {
+		t.Fatalf("buildCosts() carries %d entries, want exactly 2 (wall, tower): %#v", len(got), got)
+	}
+	if cost, ok := got[client.BuildWall]; !ok || cost != contract.WallCost {
+		t.Errorf("buildCosts()[BuildWall] = %d, ok=%v, want %d", cost, ok, contract.WallCost)
+	}
+	if cost, ok := got[client.BuildTower]; !ok || cost != contract.TowerCost {
+		t.Errorf("buildCosts()[BuildTower] = %d, ok=%v, want %d", cost, ok, contract.TowerCost)
+	}
+	if _, ok := got[client.BuildDemolish]; ok {
+		t.Error("buildCosts() carries a demolish entry; demolish is not a paid build")
+	}
+	if _, ok := got[client.BuildNone]; ok {
+		t.Error("buildCosts() carries a none entry; there is no build-mode-less cost")
 	}
 }
