@@ -57,6 +57,7 @@ func main() {
 	debugFlag := flag.Bool("debug", false, "debug mode: write the transaction log and draw the verification line; decided once at startup, zero per-tick cost when off")
 	waveGrowthFlag := flag.Float64("wavegrowth", game.WaveGrowth, "wave-size growth base: Wave N spawns 1+floor(value^(N-1)) zombies, exponential in N (default 1.2)")
 	waveIntervalFlag := flag.Int64("waveinterval", game.WaveInterval, "ticks between waves: Wave N lands at tick N*value (default 100)")
+	scoreWeightFlag := flag.Float64("scoreweight", game.ScoreWeight, "score-formula scale: Score = floor(value * (ScorePerWave*waves + ScorePerKill*kills + ScoreAliveBonus*cities-alive)); <=0 clamps to 0 (default 1.0)")
 	flag.Parse()
 	if len(os.Args) > 1 {
 		if s, err := strconv.ParseInt(os.Args[1], 10, 64); err == nil {
@@ -105,6 +106,7 @@ func main() {
 	w := game.NewGame(seed)
 	w.SetWaveGrowth(*waveGrowthFlag)
 	w.SetWaveInterval(*waveIntervalFlag)
+	w.SetScoreWeight(*scoreWeightFlag)
 	input := client.NewInputState(game.Width, game.Height)
 	// Story 8: the session's in-memory run history (last runHistoryMax
 	// scores, newest first). It lives here, client-side, mirrors the

@@ -220,10 +220,10 @@
 **So that** I keep playing
 
 **Acceptance criteria:**
-- [ ] Score = f(waves survived, kills, cities alive) — formula documented
-- [ ] Endless: game restarts immediately on keypress, score resets
-- [ ] Run history: last N scores displayed (in-memory, no save)
-- [ ] Difficulty curve is tunable via a single constant (wave growth rate)
+- [x] Score = f(waves survived, kills, cities alive) — formula documented — game/score.go: Score = floor(ScoreWeight * (100*waves + 10*kills + 250*cities-alive)); DESIGN row 46
+- [x] Endless: game restarts immediately on keypress, score resets — verified by tests (fresh world per restart; TestRestartResetsScore)
+- [x] Run history: last N scores displayed (in-memory, no save) — last 10, newest-first, game-over screen only (client/history.go)
+- [x] Difficulty curve is tunable via a single constant (wave growth rate) — -wavegrowth (existing) + -scoreweight for the score formula (lead closeout)
 
 **Dependencies:** Story 7
 **Expansion boundary:** no leaderboards, no save, no achievements — score is per-session only
@@ -231,9 +231,9 @@
 **Owner:** [SIM] (score formula) + [CLIENT] (display)
 
 ### Tasks
-- [ ] [SIM] Score formula + constants
-- [ ] [CLIENT] Score display + run history (last 10)
-- [ ] [OVERVIEW] Playtest: "do I want to play again?" ← THE SWEET SPOT TEST
+- [x] [SIM] Score formula + constants — game/score.go (ScorePerWave=100, ScorePerKill=10, ScoreAliveBonus=250, ScoreWeight=1.0 tunable; derivation in code + DESIGN row 46)
+- [x] [CLIENT] Score display + run history (last 10) — FINAL SCORE banner line + history line on game-over screen (client/history.go)
+- [ ] [OVERVIEW] Playtest: "do I want to play again?" ← THE SWEET SPOT TEST — PENDING-USER (user away; not blocking)
 
 ---
 
