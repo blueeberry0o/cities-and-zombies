@@ -8,7 +8,8 @@
 
 - [ ] Observation encoder: multi-channel plane encoding (zombie/unit/wall/tower/city-HP channels + scalars) — fixed-shape tensors, batch dim = env count
 - [ ] Action decoder: contract command set (move-to, build wall/tower, demolish, skip) + per-cell targeting plane — policy outputs categorical over commands + spatial probability plane
-- [ ] Episode loop: N=1000 ticks horizon, act every K=5 ticks (2 Hz decision rate vs 10 tps sim), deterministic given (seed, params)
+- [ ] Episode loop: HEADLESS (no renderer, no real-time clock), N=1000 ticks horizon, policy acts every K=5 GAME ticks, deterministic given (seed, params) — decision rate is throughput-bound, not real-time (row 68)
+- [ ] Freeze backpressure: freeze command halts the farm when the trainer buffer is full — lossless by construction (sim is pure and tick-driven: frozen = no game time elapses, nothing is lost) (row 68)
 - [ ] Policy boundary: v1 stdio/JSON-lines (farm ↔ trainer process), transport-agnostic message format (observation in, action out, episode terminates with outcome)
 - [ ] Environment farm: cmd/farm generalized from cmd/bench — worker pool of (seed, params) worlds, batched observations (batch=64 initial), synchronous loop (farm generates batch → GPU trains → farm gets new policy → repeat)
 - [ ] PPO trainer: fp32 training, ~20M-param medium CNN, standard PPO implementation (policy gradient, learns stochastic policy, optimizes advantage)
@@ -31,7 +32,7 @@
 **Episode shape:** Both small-grid curriculum (volume) and full-size 200×150 (eval) (row 54)  
 **Action vocabulary:** Contract command set + per-cell targeting plane (row 55)  
 **Episode horizon:** N=1000 ticks (row 56)  
-**Act-every-K:** K=5 (2 Hz decision rate vs 10 tps sim) (row 57)  
+**Act-every-K:** K=5 game ticks per decision — headless: the rate is throughput-bound, not real-time (rows 57, 68)  
 **Algorithm:** PPO to start, DQN deferred as comparison (row 58)  
 **Batch size:** 64 parallel envs initially, scale up if GPU utilization low (row 60)  
 **Model size:** ~20M-param medium CNN (row 61)  
@@ -48,7 +49,9 @@
 
 **Action decoder:** Policy head outputs (a) categorical distribution over command types (move-to, build wall, build tower, demolish, skip), (b) per-cell probability plane for spatial targeting (where to move/build). AlphaZero-style: CNN over grid planes, policy head produces action distribution.
 
-**Episode loop:** Sim runs at 10 tps, policy acts every K=5 ticks (2 Hz). Episode terminates at tick N=1000 (horizon) or city destroyed (loss). Score formula (Story 8) provides reward signal. Deterministic given (seed, params) — same seed + same actions = identical outcome.
+**Episode loop:** Headless — no renderer, no real-time clock; the sim advances by ticks ("10 tps" is only the interactive-frame semantics; headless runs at whatever the CPU sustains). Policy acts every K=5 GAME ticks, so decision rate is throughput-bound. Episode terminates at tick N=1000 (horizon) or city destroyed (loss). Score formula (Story 8) provides reward signal. Deterministic given (seed, params) — same seed + same actions = identical outcome.
+
+**Freeze backpressure (row 68):** when the trainer buffer is full, a freeze command halts episode generation. Lossless by construction: the sim is pure and tick-driven (row 48), so frozen means no game time elapses and no state is lost — learning latency is intercepted without losing the game. The freeze is part of the policy-boundary protocol, not a bolt-on.
 
 **Policy boundary (v1):** stdio/JSON-lines between farm process (Go) and trainer process (Python) — both on the Blackwell box (row 67); same-machine, so the boundary is cheap and can collapse to in-process queues in v2. Messages: observation batch (tensors), action batch (commands + targeting), episode outcome (score, survival ticks, hash chain). Transport-agnostic format — same message shape works for v2 in-process farm.
 
