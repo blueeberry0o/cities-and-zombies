@@ -124,3 +124,16 @@ type Game interface {
 	// outputs (AI-speed constraint, DESIGN.md 4b). No I/O, no clock.
 	Step(cmds []Command) WorldSnapshot
 }
+
+// Story 7 build costs (kill-bounty economy). These are the single source of
+// truth for what a wall/tower placement spends from WorldSnapshot.Resources:
+// the sim uses them for spend validation, the client for cost display and
+// pre-warning. Append-only per the contract rules; balance tuning goes
+// through a lead-approved request cycle (values are lead-set first guesses
+// until the user playtest tunes them).
+const (
+	// WallCost is the Resources spent by a successful CmdBuild (wall).
+	WallCost int64 = 10
+	// TowerCost is the Resources spent by a successful CmdBuildTower.
+	TowerCost int64 = 25
+)
