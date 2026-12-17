@@ -110,3 +110,11 @@ With 128k context:
 - Wave 5: ~40k tokens (9 tasks, all owners, integration tests)
 
 Each wave fits comfortably in 128k. Cross-wave dependencies are explicit (shapes → boundary → trainer → quantization → integration).
+
+## Resume backlog (paused per user directive 2026-12-17 — needs CUDA-enabled system)
+
+- Wave 5 integration T18-T26 (all owners) — paused.
+- FARM: actions-envelope parser conformance to protocol §3b (flat env_id/target_x/target_y, no batch_seq) — farm<->trainer non-skip actions non-functional until fixed (FARM escalation, ruled: trainer shape canonical, DESIGN row 80).
+- FARM: control-plane diagnostics must go to stderr, not stdout (FARM minor observation).
+- T16 curriculum delivery mechanism (control-plane "params" message; ml/curriculum.py API is STABLE for it).
+- T17 eval protocol (deferred expansion material, row 72).

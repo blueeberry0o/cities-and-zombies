@@ -90,3 +90,20 @@ Mismatch discipline: BOTH sides hard-error on magic/version/slot-size
 mismatch — never silently reconcile. The Python reader (ml/protocol.py) is
 the reference implementation; the Go writer must match byte-for-byte.
 Verified identical at the Wave 5 integration boundary (T25/T26).
+
+## 3b. Actions envelope (FROZEN — lead ruling 2026-12-17, FARM escalation)
+
+Trainer -> farm actions message, canonical shape (reference: ml/protocol.py):
+
+    {"type":"actions","actions":[{"env_id":<int>,"cmd":<int>,"target_x":<int>,"target_y":<int>}]}
+
+- FLAT per-action env_id (self-describing; no positional dependence).
+- target_x/target_y flat ints; skip actions carry no meaningful target.
+- NO batch_seq on the wire: §3a's obs_batch_ready carries no sequence
+  number, so the trainer cannot echo one. Staleness/backpressure is handled
+  by the lockstep loop + freeze gate, not by a wire sequence.
+- The Go farm (cmd/farm) must parse exactly this shape. Until the farm-side
+  conformance fix lands (resume backlog), farm<->trainer non-skip actions do
+  NOT interoperate — recorded here deliberately; nobody silently reconciles.
+- Control-plane diagnostics go to stderr, NEVER stdout (stdout is strictly
+  JSON-lines).
