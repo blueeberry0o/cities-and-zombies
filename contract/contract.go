@@ -133,7 +133,7 @@ type Game interface {
 // until the user playtest tunes them).
 const (
 	// WallCost is the Resources spent by a successful CmdBuild (wall).
-	WallCost int64 = 10
+	WallCost int64 = 50
 	// TowerCost is the Resources spent by a successful CmdBuildTower.
-	TowerCost int64 = 25
+	TowerCost int64 = 150
 )
