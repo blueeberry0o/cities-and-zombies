@@ -261,6 +261,27 @@
 
 ---
 
+## Story 10: Test scenario hardening (unit → integration)
+
+**As a** maintainer
+**I want** the test suite to cover the game's invariants from unit level up to full-game integration scenarios
+**So that** future changes (expansions, balance tuning, AI player) can be made with confidence
+
+**Acceptance criteria:**
+- [ ] Sim invariants covered at unit level (pathing/siege/occupancy, wave curve, economy, score, determinism)
+- [ ] Client invariants covered at unit level (input state machine, renderer color/NO_COLOR paths, run history, txlog)
+- [ ] Full-game integration scenarios drive the contract seam end-to-end (scripted commands → expected outcomes, incl. game-over + restart)
+- [ ] Txlog → txexpand replay round-trip covered end-to-end
+- [ ] Pre-existing flake TestMovementBudget1k stabilized or its threshold documented with rationale
+- [ ] gofmt/vet/test green; TEST-ONLY by default — production behavior changes require a request-cycle ruling
+
+**Dependencies:** Stories 0–9 (all complete at tag v0.9.0)
+**Expansion boundary:** no new production features; no AI-player scenarios (expansion material)
+
+**Owner:** [SIM] game/** tests · [CLI] client/ + cmd/client/ tests · [INT] integration/** (new directory)
+
+---
+
 ## Dependency graph
 
 ```
