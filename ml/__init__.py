@@ -1,0 +1,28 @@
+"""ml — Cities and Zombies ML training pipeline (Story 11, Wave 3).
+
+Python-side owner of the [TRAINER] tasks (T9-T13) plus the control-plane /
+data-plane consumer of the frozen policy-boundary protocol (STORY_11_PROTOCOL.md).
+
+Layering (frozen seam, STORY_11_PROTOCOL.md):
+  - Go (game/) encodes World state -> fixed-shape float32 plane tensors + scalars.
+  - This package consumes those tensors; it does NOT change sim behavior, grid
+    size, or sim rules. Action masking is a trainer-side optimization (row 73).
+  - Schema is versioned (ObsSchemaVersion). Checkpoints/exports record it and
+    mismatched ones are hard errors, never silent (protocol section 6).
+
+Modules:
+  schema      — frozen schema constants + action format (mirror of the seam)
+  model       — ~20M-param medium CNN (AlphaZero-style), configurable
+  ppo         — PPO trainer (T9): rollout, GAE, clipped-surrogate update
+  masking     — action masking (T10): zero illegal action logits
+  curriculum  — PARAM-based curriculum (T11): -wavegrowth / -waveinterval ramp
+  export      — tensor export (T12): npz (+ optional safetensors), versioned
+  divergence  — divergence artifact (T13): command sequence + snapshot diff
+  protocol    — control-plane client + data-plane reader + schema check
+"""
+
+from . import schema
+
+__version__ = "0.1.0"
+
+__all__ = ["schema"]
