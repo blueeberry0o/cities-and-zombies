@@ -107,3 +107,20 @@ Trainer -> farm actions message, canonical shape (reference: ml/protocol.py):
   NOT interoperate — recorded here deliberately; nobody silently reconciles.
 - Control-plane diagnostics go to stderr, NEVER stdout (stdout is strictly
   JSON-lines).
+
+## 3c. Curriculum params message (FROZEN — lead ruling 2026-12-17, T16 delivery mechanism)
+
+Trainer -> farm control-plane message delivering the curriculum ramp:
+
+    {"type":"params","wave_growth":<float>,"wave_interval":<int>,"num_units":<int>}
+
+- Direction: trainer only (control-plane stdin). The trainer is the source of
+  truth (ml/curriculum.py params_for(progress)); the farm is a applier.
+- The farm applies new params at EPISODE BOUNDARIES only — never
+  mid-episode (mid-episode mutation is a determinism hazard; the episode
+  boundary is the clean state transition). num_units via the existing
+  SetNumUnits knob (row 78); wave_growth/wave_interval likewise per-World.
+- Malformed params messages (wrong types, missing fields) -> hard error,
+  never silent. Validation ranges live in the farm's config validation.
+- No ack/seq on the wire: lockstep + freeze provide ordering (same principle
+  as §3b). Farm logs old->new to stderr on application.
