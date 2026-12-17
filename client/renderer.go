@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strings"
 
 	"citiesandzombies/contract"
 )
@@ -70,9 +71,13 @@ type TerminalSize struct {
 // covers Story 6 build-mode placement feedback (no new overlay: the
 // inverted cell IS the placement cursor in every mode).
 //
-// Game-over screen: when snapshot.GameOver is true, two extra plain-text
-// lines trail the status line — a "GAME OVER" banner with the run's
-// summary (waves survived, kills, score) and a "press any key to restart"
+// Game-over screen (Story 4 + Story 8): when snapshot.GameOver is true,
+// extra plain-text lines trail the status line — a "GAME OVER" banner, a
+// prominent "FINAL SCORE: %d" line (the run's score, faithfully rendered
+// from the snapshot, never recomputed client-side), the run's summary
+// (waves survived, kills), an optional "run history (newest first): ..."
+// line carrying the session's last N scores (Story 8; plain data injected
+// via History, empty renders nothing), and a "press any key to restart"
 // prompt. The frozen world stays visible BEHIND the banner (the banner is
 // appended after the grid, not drawn over it), so the final board state
 // remains readable; the renderer never mutates or hides the grid.
@@ -122,6 +127,13 @@ type ANSI struct {
 	// cover the cost — the client warns, the simulation stays
 	// authoritative on whether the placement is accepted.
 	BuildCosts map[BuildMode]int64
+	// History is the session's run history (Story 8): the newest scores of
+	// finished runs, newest first, as plain data injected by cmd/client
+	// from the client.RunHistory. It is rendered ONLY on the game-over
+	// screen, as a plain-text "run history (newest first): ..." line, and
+	// is empty (renders nothing) when no runs have finished yet. Plain
+	// text, identical in both color modes — the hint line is unchanged.
+	History []int64
 	// buf is the per-frame scratch buffer; frames are composed in it and
 	// written to w in a single Write (one syscall per frame, DESIGN.md §4).
 	buf bytes.Buffer
@@ -366,13 +378,23 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 		fmt.Fprintf(b, " | cursor cell depth %d", cursorDepth)
 	}
 
-	// Game-over screen (Story 4): plain-text banner trailing the status
-	// line, same uncolored treatment. The frozen world stays visible above
-	// it; the banner is extra output, never part of the grid.
+	// Game-over screen (Story 4 + Story 8): plain-text banner trailing the
+	// status line, same uncolored treatment. The frozen world stays visible
+	// above it; the banner is extra output, never part of the grid. The
+	// score is rendered faithfully from the snapshot — the client never
+	// recomputes the formula — and is presented prominently as a final
+	// score line (Story 4 convention: plain-text lines, no SGR, identical
+	// in both color modes). History, when present, lists the session's
+	// last N scores (newest first) right above the restart prompt.
 	if snapshot.GameOver {
 		b.WriteString("\n\nGAME OVER\n")
-		fmt.Fprintf(b, "waves survived: %d | kills: %d | score: %d\n",
-			snapshot.Wave, snapshot.Kills, snapshot.Score)
+		fmt.Fprintf(b, "FINAL SCORE: %d\n", snapshot.Score)
+		fmt.Fprintf(b, "waves survived: %d | kills: %d\n",
+			snapshot.Wave, snapshot.Kills)
+		if len(a.History) > 0 {
+			fmt.Fprintf(b, "run history (newest first): %s\n",
+				historyLine(a.History))
+		}
 		b.WriteString("press any key to restart")
 	}
 
@@ -381,6 +403,20 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 
 	_, err := a.w.Write(b.Bytes())
 	return err
+}
+
+// historyLine renders the run-history line payload: the scores, newest
+// first, joined by " | ". A nil or empty slice renders an empty string;
+// the caller only writes the line when the slice is non-empty.
+func historyLine(scores []int64) string {
+	var b strings.Builder
+	for i, s := range scores {
+		if i > 0 {
+			b.WriteString(" | ")
+		}
+		fmt.Fprintf(&b, "%d", s)
+	}
+	return b.String()
 }
 
 // clipOrigin returns the top-left (gridX, gridY) of the rendered window.

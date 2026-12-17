@@ -67,3 +67,13 @@ func TestBuildCostsReadsContractConstants(t *testing.T) {
 		t.Error("buildCosts() carries a none entry; there is no build-mode-less cost")
 	}
 }
+
+// TestRunHistoryMaxPinned: the session keeps the last 10 run scores
+// (Story 8, "Run history: last N (N=10) scores"). Pinned as a constant so a
+// drive-by change can't silently alter the shipped display without a
+// test failing.
+func TestRunHistoryMaxPinned(t *testing.T) {
+	if runHistoryMax != 10 {
+		t.Fatalf("runHistoryMax = %d, want 10 (Story 8 run-history cap)", runHistoryMax)
+	}
+}

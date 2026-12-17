@@ -45,6 +45,10 @@ import (
 const (
 	frameInterval = 100 * time.Millisecond // 10 fps, matching the sim's 10 tps
 	defaultSeed   = 42
+	// runHistoryMax is the number of recent run scores the session keeps
+	// (Story 8): the player can see their last 10 scores on the game-over
+	// screen.
+	runHistoryMax = 10
 )
 
 func main() {
@@ -102,6 +106,12 @@ func main() {
 	w.SetWaveGrowth(*waveGrowthFlag)
 	w.SetWaveInterval(*waveIntervalFlag)
 	input := client.NewInputState(game.Width, game.Height)
+	// Story 8: the session's in-memory run history (last runHistoryMax
+	// scores, newest first). It lives here, client-side, mirrors the
+	// snapshots this loop renders, and persists across restarts by design
+	// — it is the "last N scores" the player is invited to beat. It is
+	// never saved and never cleared by a restart.
+	history := client.NewRunHistory(runHistoryMax)
 	var lastSnap contract.WorldSnapshot
 	ticker := time.NewTicker(frameInterval)
 	defer ticker.Stop()
@@ -121,6 +131,10 @@ func main() {
 			keys := pollKeys()
 			cmds, restart := input.Feed(keys)
 			snap := w.Step(cmds)
+			// Story 8: record the finished run's score at the game-over
+			// latch (the run's frozen final state) — exactly once per run
+			// (rising edge), before any restart clears the display.
+			history.Observe(snap)
 			if tx != nil {
 				tx.AddState(snap.Tick, snap)
 				lastSnap = snap
@@ -155,6 +169,10 @@ func main() {
 				}
 			}
 
+			// Story 8: mirror the persisted history into the renderer
+			// (plain data; rendered only on the game-over screen).
+			r.History = history.Scores()
+
 			input.SetGameOver(snap.GameOver)
 			if err := r.Render(snap); err != nil {
 				if tx != nil {
@@ -170,6 +188,12 @@ func main() {
 				w.SetWaveGrowth(*waveGrowthFlag)
 				w.SetWaveInterval(*waveIntervalFlag)
 				input.ResetCursor()
+				// The history is deliberately NOT reset: it is the
+				// session's record of the last N run scores. The fresh
+				// display follows from the fresh snapshot alone (the
+				// renderer is a pure function of it), so a restart starts
+				// a fresh frame: score/wave/kills/HP/resources all read
+				// from the new world and the game-over screen is gone.
 			}
 		}
 	}
