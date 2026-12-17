@@ -63,3 +63,30 @@ Go side translates actions into contract.Cmd* commands. The sim remains the sole
 
 - `ObsSchemaVersion` is exported by Go (game/) and checked by Python (ml/) at connection time; mismatch = hard error, never silent.
 - Checkpoints store schema version + action format version; the trainer refuses to load mismatched checkpoints.
+
+## 3a. Data-plane layout (FROZEN — ratifies the TRAINER reader, ml/protocol.py b7e7f2e)
+
+File layout (little-endian), written by the Go side (cmd/farm) and read
+read-only by the Python side (ml/protocol.py DataPlaneReader):
+
+| bytes | field | type |
+|---|---|---|
+| 0..7 | magic `CNZ-PDR1` | 8 ASCII bytes |
+| 8..11 | version (= 1) | uint32 |
+| 12..15 | slot_count | uint32 |
+| 16..23 | slot_size_bytes (= (5*150*200 + 5) * 4 = 600020) | uint64 |
+| 24.. | slots: slot i at offset 24 + i*slot_size_bytes | float32 arrays |
+
+Each slot: planes (5*150*200 float32, channel-major C-order — channel c
+occupies [c*150*200, (c+1)*150*200), row-major y*Width+x within a
+channel), then 5 float32 scalars in the frozen order (tick_frac, wave_frac,
+alive_frac, score_frac, resources_frac).
+
+`obs_batch_ready` control message body:
+`{"type":"obs_batch_ready","schema_version":1,"env_ids":[...],"slot_indices":[...]}`
+— env_ids and slot_indices are parallel lists (len == env_count).
+
+Mismatch discipline: BOTH sides hard-error on magic/version/slot-size
+mismatch — never silently reconcile. The Python reader (ml/protocol.py) is
+the reference implementation; the Go writer must match byte-for-byte.
+Verified identical at the Wave 5 integration boundary (T25/T26).
