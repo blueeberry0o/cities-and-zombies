@@ -16,16 +16,16 @@
 - [ ] Curriculum: PARAM-based via existing per-World knobs (-wavegrowth, -waveinterval, unit counts); grid stays fixed 200×150 (row 69) — Width/Height are compile-time constants, so true small-grid is deferred expansion material
 - [ ] Export format: observation/action tensors exportable (npz/safetensors/arrow) for archival and schema versioning only — farm and trainer are colocated on the Blackwell box (row 67), so cross-machine transfer is not a v1 requirement
 - [ ] Quantization path: fp32 train → validate convergence on small-grid curriculum → quantize to NVFP4 → deploy for full-size episodes
-- [ ] Eval baseline: human txlog plays as comparison ("can the model beat blueeberry0o?"), score formula (Story 8) as reward signal
+- [ ] Eval baseline: DEFERRED to backlog (row 72) — persisting scores/run history for eval is not v1; the goal is to train the SLM, not build a leaderboard. Eval protocol (seed suite, N episodes, p50/p95, baselines) is expansion material once the pipeline works
 
 **Dependencies:** Stories 0-10 (all complete at tag v0.9.0)  
-**Expansion boundary:** no multiplayer, no leaderboards, no persistent score history — score is per-episode only; no MCTS (PPO first, MCTS as upgrade path); no DQN (deferred as comparison baseline)
+**Expansion boundary:** no multiplayer, no leaderboards, no persistent score history, no eval protocol (rows 72-74) — score is per-episode only; no MCTS (PPO first, MCTS as upgrade path); no DQN (deferred as comparison baseline); action masking is trainer-side, sim stays silent no-op (row 73); txlog hash OFF by default for training throughput (row 74)
 
 **Owner:** \[ML\] (observation encoder, action decoder, episode loop, farm) + \[TRAINER\] (PPO integration, quantization) — or single \[ML\] owner if one person wears both hats
 
 * * *
 
-## Technical decisions (DESIGN.md rows 52-71)
+## Technical decisions (DESIGN.md rows 52-74)
 
 **Objective:** Max score via self-play RL (row 52) — policy learns from outcome reward only, not imitation; human txlog = eval baseline  
 **Compute:** RTX Pro 6000 Blackwell (Max-Q) + AMD Ryzen 5 7600 (6C/12T) + 64GB RAM — farm and trainer colocated on this one box; in-machine data movement, export format is archival-only (rows 53, 67)  
@@ -41,7 +41,10 @@
 **Precision path:** fp32 train → fp16 → NVFP4 progression, incremental risk-taking (row 66)  
 **Quantization timing:** Once at convergence, deploy NVFP4 for full-size episodes (row 65)  
 **Reward:** Terminal-only — final score at episode end; shaping deferred until the farm proves learning too slow (row 70)  
-**Encoding home:** Go encodes state → plane tensors; Python consumes tensors; schema versioned (row 71)
+**Encoding home:** Go encodes state → plane tensors; Python consumes tensors; schema versioned (row 71)  
+**Eval protocol:** DEFERRED to backlog (row 72) — persisting scores is not v1; eval protocol is expansion material once the pipeline works  
+**Action masking:** YES — mask illegal actions in the trainer (row 73); sim stays silent no-op; masking is trainer-side optimization, contra accepted (model may attempt masked actions at play time)  
+**Txlog hash:** OFF by default for training throughput (row 74) — ~6x slower when enabled (row 51); determinism still verified by digest check, per-tick chain is a validation tool not a training requirement
 
 * * *
 
