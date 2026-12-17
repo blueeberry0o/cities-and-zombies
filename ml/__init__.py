@@ -18,12 +18,11 @@ Modules (landed so far):
   curriculum  — PARAM-based curriculum (T11): -wavegrowth/-waveinterval ramp
   export      — observation/action tensors archival (T12): npz + safetensors, versioned
   divergence  — command sequence + snapshots at decision points (T13): tensor diff
-
-Planned (later tasks): protocol consumer (control-plane client + data-plane reader).
+  protocol    — control-plane client + data-plane reader (protocol consumer)
 """
 
 from . import schema
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = ["schema"]
