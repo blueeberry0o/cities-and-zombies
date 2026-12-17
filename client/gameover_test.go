@@ -340,3 +340,104 @@ func TestRestartDisplaysFreshFrame(t *testing.T) {
 		t.Errorf("fresh status line must carry the fresh score, got %q", status)
 	}
 }
+
+// --- Story 10 hardening: game-over banner invariants ---
+
+// TestGameOverBannerTailIdenticalAcrossModes pins the color-vs-NO_COLOR
+// invariant for the banner: the plain-text tail (blank line, GAME OVER
+// banner, FINAL SCORE, summary, history line, restart prompt) is
+// BYTE-IDENTICAL in both modes — only the grid treatment differs. With
+// the same fixture and the same History, the two frames' banner tails
+// must agree exactly.
+func TestGameOverBannerTailIdenticalAcrossModes(t *testing.T) {
+	tails := make([]string, 2)
+	for i, color := range []bool{true, false} {
+		t.Run(fmt.Sprintf("color=%v", color), func(t *testing.T) {
+			t.Setenv("NO_COLOR", map[bool]string{true: "", false: "1"}[color])
+			var out bytes.Buffer
+			r := NewANSI(&out)
+			r.Color = color
+			s, h := gameOverFixture(t)
+			r.History = []int64{h.score, 11, 5}
+			if err := r.Render(s); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			lines := strings.Split(stripEscapes(out.String()), "\n")
+			idx := -1
+			for j, line := range lines {
+				if line == "GAME OVER" {
+					idx = j
+					break
+				}
+			}
+			if idx < 0 {
+				t.Fatalf("frame has no GAME OVER banner: %q", lines)
+			}
+			// The tail from the blank line before the banner (the first
+			// empty line at/before the banner joins with the banner).
+			start := idx
+			if start > 0 && lines[start-1] == "" {
+				start--
+			}
+			tails[i] = strings.Join(lines[start:], "\n")
+		})
+	}
+	if tails[0] != tails[1] {
+		t.Errorf("banner tails differ across modes:\ncolor:    %q\nno-color: %q", tails[0], tails[1])
+	}
+}
+
+// TestGameOverHistoryLineOmittedWhenEmptyColorMode: the no-history case is
+// pinned in no-color mode by the existing test; pin the identical tail in
+// color mode (plain text, identical treatment).
+func TestGameOverHistoryLineOmittedWhenEmptyColorMode(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	var out bytes.Buffer
+	r := newColorRenderer(&out)
+	s, h := gameOverFixture(t)
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := stripEscapes(out.String())
+	if strings.Contains(frame, "run history") {
+		t.Errorf("frame contains a history line with no recorded runs: %q", frame)
+	}
+	lines := strings.Split(frame, "\n")
+	wantSummary := fmt.Sprintf("waves survived: %d | kills: %d", h.wave, h.kills)
+	if lines[len(lines)-2] != wantSummary {
+		t.Errorf("line before prompt = %q, want summary %q", lines[len(lines)-2], wantSummary)
+	}
+	if lines[len(lines)-1] != "press any key to restart" {
+		t.Errorf("last line = %q, want restart prompt", lines[len(lines)-1])
+	}
+}
+
+// TestGameOverBannerFrozenGridLineCount: the frozen world stays visible
+// under the banner — the grid section holds exactly the fixture's grid
+// rows (5 for a 10x5 fixture) with every cell accounted for, before the
+// status line, in both modes.
+func TestGameOverBannerFrozenGridLineCount(t *testing.T) {
+	for _, color := range []bool{true, false} {
+		t.Run(fmt.Sprintf("color=%v", color), func(t *testing.T) {
+			t.Setenv("NO_COLOR", map[bool]string{true: "", false: "1"}[color])
+			var out bytes.Buffer
+			r := NewANSI(&out)
+			r.Color = color
+			s, _ := gameOverFixture(t) // 10x5 grid, one city cell
+			if err := r.Render(s); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			lines := strings.Split(stripEscapes(out.String()), "\n")
+			// The grid is the first 5 lines; the status line follows.
+			if len(lines) < 6 {
+				t.Fatalf("frame lines = %d, want at least 6 (5 grid + status): %q", len(lines), lines)
+			}
+			grid := lines[:5]
+			for i, row := range grid {
+				if len(row) != 10 {
+					t.Errorf("grid row %d has %d cells, want 10: %q", i, len(row), row)
+				}
+			}
+		})
+	}
+}

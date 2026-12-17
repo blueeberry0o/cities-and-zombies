@@ -111,3 +111,94 @@ func TestRunHistoryScoresReturnsCopy(t *testing.T) {
 		t.Errorf("second read = %v after mutating first, want [7]", second)
 	}
 }
+
+// --- Story 10 hardening: run-history invariants ---
+
+// TestRunHistoryNegativeMaxDisables: a NEGATIVE max is clamped to 0 — the
+// history is disabled (Observe never records; Len/Scores stay empty).
+func TestRunHistoryNegativeMaxDisables(t *testing.T) {
+	h := NewRunHistory(-3)
+	if got := h.Observe(gameOverSnap(9)); got {
+		t.Error("Observe = true on a negative-max history, want false")
+	}
+	if h.Len() != 0 {
+		t.Errorf("Len() = %d, want 0", h.Len())
+	}
+	if got := h.Scores(); got != nil {
+		t.Errorf("Scores() = %v, want nil", got)
+	}
+}
+
+// TestRunHistoryEmptyReturnsNilScores: a freshly constructed history (no
+// observations yet) reports Len 0 and a nil slice — the caller's nil-check
+// skips the history line without any nil handling.
+func TestRunHistoryEmptyReturnsNilScores(t *testing.T) {
+	h := NewRunHistory(10)
+	if h.Len() != 0 {
+		t.Errorf("Len() = %d on a fresh history, want 0", h.Len())
+	}
+	if got := h.Scores(); got != nil {
+		t.Errorf("Scores() = %v, want nil", got)
+	}
+}
+
+// TestRunHistoryCapOne: a cap of 1 keeps only the newest score — every
+// later latch drops the prior record.
+func TestRunHistoryCapOne(t *testing.T) {
+	h := NewRunHistory(1)
+	for _, score := range []int64{5, 9, 14} {
+		if !h.Observe(gameOverSnap(score)) {
+			t.Errorf("Observe(game-over, score %d) = false, want true", score)
+		}
+		h.Observe(runningSnap(0)) // fresh run: re-arm
+	}
+	if got := h.Scores(); len(got) != 1 || got[0] != 14 {
+		t.Errorf("Scores() = %v, want [14] (cap 1)", got)
+	}
+	if h.Len() != 1 {
+		t.Errorf("Len() = %d, want 1", h.Len())
+	}
+}
+
+// TestRunHistoryCapTenNewestFirst: the shipped cap (10, pinned by the
+// cmd/client wiring) keeps the 10 newest scores — 12 finished runs drop
+// the two oldest.
+func TestRunHistoryCapTenNewestFirst(t *testing.T) {
+	h := NewRunHistory(10)
+	for i := int64(1); i <= 12; i++ {
+		score := i * 100
+		if !h.Observe(gameOverSnap(score)) {
+			t.Fatalf("Observe(game-over, score %d) = false, want true", score)
+		}
+		h.Observe(runningSnap(0)) // fresh run: re-arm
+	}
+	want := []int64{1200, 1100, 1000, 900, 800, 700, 600, 500, 400, 300}
+	got := h.Scores()
+	if len(got) != len(want) {
+		t.Fatalf("Scores() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("Scores()[%d] = %d, want %d", i, got[i], want[i])
+		}
+	}
+	if h.Len() != 10 {
+		t.Errorf("Len() = %d, want 10 (cap)", h.Len())
+	}
+}
+
+// TestRunHistoryScoresCopyAfterGrowth: a returned slice stays a copy even
+// across later growth — mutating an early read must not corrupt later
+// reads (the caller retains slices across frames by contract).
+func TestRunHistoryScoresCopyAfterGrowth(t *testing.T) {
+	h := NewRunHistory(10)
+	h.Observe(gameOverSnap(7))
+	first := h.Scores()
+	first[0] = -999
+	h.Observe(runningSnap(0))  // fresh run: re-arm the edge
+	h.Observe(gameOverSnap(8)) // prepend new score (history grows to 2)
+	second := h.Scores()
+	if len(second) != 2 || second[0] != 8 || second[1] != 7 {
+		t.Errorf("Scores() = %v after mutating the early read, want [8 7]", second)
+	}
+}

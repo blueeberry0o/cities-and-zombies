@@ -190,3 +190,88 @@ func TestBuildModeSuffixIdenticalAcrossModes(t *testing.T) {
 		t.Errorf("color and no-color status/hint tails differ:\ncolor:    %q\nno-color: %q", tails[0], tails[1])
 	}
 }
+
+// --- Story 10 hardening: hint-suffix invariants ---
+
+// TestBuildCostHintZeroCost: a 0-cost build mode shows the bare
+// "[build:wall cost=0]" suffix — a zero pool is NOT below a zero cost.
+func TestBuildCostHintZeroCost(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := newCostRenderer(&out, false, map[BuildMode]int64{BuildWall: 0})
+	r.BuildMode = BuildWall
+	s := statusFor(snapshot(10, 5, 0, 0, 1, 1), hudSnapshot{res: 0})
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	_, hint := statusAndHint(t, out.String())
+	want := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build | x demolish [build:wall cost=0]"
+	if hint != want {
+		t.Errorf("hint = %q, want %q", hint, want)
+	}
+	if strings.Contains(hint, "INSUFFICIENT") {
+		t.Errorf("zero cost/zero pool must not warn: %q", hint)
+	}
+}
+
+// TestBuildCostHintInsufficientExactAmount: a 1-resource short pool warns
+// with the exact amount — boundary case just below the cost.
+func TestBuildCostHintInsufficientExactAmount(t *testing.T) {
+	for _, color := range []bool{true, false} {
+		t.Run(map[bool]string{true: "color", false: "no-color"}[color], func(t *testing.T) {
+			t.Setenv("NO_COLOR", map[bool]string{true: "", false: "1"}[color])
+			var out bytes.Buffer
+			r := newCostRenderer(&out, color, map[BuildMode]int64{BuildTower: 100})
+			r.BuildMode = BuildTower
+			s := statusFor(snapshot(10, 5, 0, 0, 1, 1), hudSnapshot{res: 1})
+			if err := r.Render(s); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			_, hint := statusAndHint(t, out.String())
+			want := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build | x demolish [build:tower cost=100] INSUFFICIENT (have 1)"
+			if hint != want {
+				t.Errorf("hint = %q, want %q", hint, want)
+			}
+		})
+	}
+}
+
+// TestBuildCostHintSufficientAtExactCost: res == cost is NOT short — no
+// warning, but the cost suffix still shows.
+func TestBuildCostHintSufficientAtExactCost(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := newCostRenderer(&out, false, map[BuildMode]int64{BuildWall: 50})
+	r.BuildMode = BuildWall
+	s := statusFor(snapshot(10, 5, 0, 0, 1, 1), hudSnapshot{res: 50})
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	_, hint := statusAndHint(t, out.String())
+	want := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build | x demolish [build:wall cost=50]"
+	if hint != want {
+		t.Errorf("hint = %q, want %q", hint, want)
+	}
+}
+
+// TestUnknownBuildModeShowsNoSuffix: an out-of-vocabulary BuildMode
+// (String() == "") shows NO suffix at all — the renderer never guesses a
+// mode it does not recognize.
+func TestUnknownBuildModeShowsNoSuffix(t *testing.T) {
+	if got := BuildMode(5).String(); got != "" {
+		t.Fatalf("unknown BuildMode String() = %q, want empty", got)
+	}
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := newCostRenderer(&out, false, map[BuildMode]int64{BuildWall: 50})
+	r.BuildMode = BuildMode(5)
+	s := statusFor(snapshot(10, 5, 0, 0, 1, 1), hudSnapshot{res: 20})
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	_, hint := statusAndHint(t, out.String())
+	baseHint := "keys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build | x demolish"
+	if hint != baseHint {
+		t.Errorf("hint = %q, want bare %q", hint, baseHint)
+	}
+}
