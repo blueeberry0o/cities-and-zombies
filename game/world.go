@@ -90,6 +90,12 @@ type World struct {
 	// 2026-12-16: a startup argument, default WaveInterval = 100; override
 	// via SetWaveInterval).
 	waveInterval int64
+	// scoreWeight is the per-World score-formula scale (Story 8: default
+	// ScoreWeight = 1.0; override via SetScoreWeight, mirroring the
+	// waveGrowth pattern — one tunable constant per curve). Values <= 0
+	// clamp to 0 (handled in SetScoreWeight, so the score can never go
+	// negative).
+	scoreWeight float64
 	// combatClaim marks zombies already claimed as a unit's target this
 	// tick so units take DIFFERENT targets when the pile allows (user
 	// request 2026-12-16: max kills per tick). Reused in place, no per-tick
@@ -181,6 +187,7 @@ func NewGame(seed int64) *World {
 		},
 		waveGrowth:   WaveGrowth,
 		waveInterval: WaveInterval,
+		scoreWeight:  ScoreWeight,
 		entBufs: [2][]contract.EntityView{
 			make([]contract.EntityView, 0, cityW*cityH),
 			make([]contract.EntityView, 0, cityW*cityH),
@@ -564,8 +571,9 @@ func (w *World) syncEntityViews() {
 }
 
 // snapshot assembles the WorldSnapshot for the current tick. Score is the
-// number of waves survived: waves fired so far (Story 8 will define the
-// full formula; Story 4 just tracks waves). Kills is the zombie-death
+// Story 8 formula (see score.go): floor(ScoreWeight * (ScorePerWave*waves +
+// ScorePerKill*kills + ScoreAliveBonus*citiesAlive)) — a pure function of
+// ordered sim state, deterministic per run. Kills is the zombie-death
 // counter, incremented by killZombie (combat.go) when Story 5+ combat
 // kills zombies. Resources is the Story 7 kill-bounty pool.
 func (w *World) snapshot() contract.WorldSnapshot {
@@ -576,7 +584,7 @@ func (w *World) snapshot() contract.WorldSnapshot {
 		Cells:        w.cells,
 		Entities:     w.entities,
 		Resources:    w.resources,
-		Score:        w.waves.wave,
+		Score:        w.score(),
 		Wave:         w.waves.wave,
 		AliveZombies: w.waves.aliveZombies,
 		CityHP:       w.cityHP,

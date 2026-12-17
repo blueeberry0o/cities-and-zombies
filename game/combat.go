@@ -1,6 +1,8 @@
 // combat.go — Story 4: combat resolution. Owns the city HP pool, the
-// siege damage rule, the kill counter and its hook, the Score (waves
-// survived), the tower auto-attack (Story 6) and the GameOver freeze.
+// siege damage rule, the kill counter and its hook, the tower auto-attack
+// (Story 6) and the GameOver freeze. The Story 8 score formula lives in
+// score.go (it reads the kill counter, the wave counter and the city HP
+// pool from this file).
 //
 // Damage rule (Story 4): each zombie whose cell is adjacent (Chebyshev
 // distance 1) to ANY city cell deals CityDamagePerZombieTick (1) damage
