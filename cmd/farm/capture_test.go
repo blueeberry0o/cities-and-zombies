@@ -78,33 +78,49 @@ func (c *captureIO) emitCount() int {
 	return len(c.emitted)
 }
 
-// waitBatch blocks until an obs_batch_ready with seq > afterSeq is emitted.
-func waitBatch(t *testing.T, c *captureIO, afterSeq int64) ObsBatchReady {
+// countObsBatches returns how many obs_batch_ready messages were emitted.
+func countObsBatches(c *captureIO) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, m := range c.emitted {
+		if _, ok := m.(ObsBatchReady); ok {
+			n++
+		}
+	}
+	return n
+}
+
+// newestBatch returns the most recently emitted obs_batch_ready.
+func newestBatch(c *captureIO) *ObsBatchReady {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i := len(c.emitted) - 1; i >= 0; i-- {
+		if b, ok := c.emitted[i].(ObsBatchReady); ok {
+			return &b
+		}
+	}
+	return nil
+}
+
+// waitBatch blocks until at least n obs_batch_ready messages have been
+// emitted and returns the newest one.
+func waitBatch(t *testing.T, c *captureIO, n int) ObsBatchReady {
 	t.Helper()
 	deadline := time.After(30 * time.Second)
 	for {
 		select {
 		case <-c.notify:
-			if b := findBatchAfter(c, afterSeq); b != nil {
-				return *b
+			if countObsBatches(c) >= n {
+				if b := newestBatch(c); b != nil {
+					return *b
+				}
 			}
 		case <-deadline:
-			t.Fatalf("timed out waiting for obs_batch_ready with seq > %d", afterSeq)
+			t.Fatalf("timed out waiting for at least %d obs_batch_ready messages", n)
 			return ObsBatchReady{}
 		}
 	}
-}
-
-// findBatchAfter returns the newest obs_batch_ready with seq > afterSeq.
-func findBatchAfter(c *captureIO, afterSeq int64) *ObsBatchReady {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for i := len(c.emitted) - 1; i >= 0; i-- {
-		if b, ok := c.emitted[i].(ObsBatchReady); ok && b.BatchSeq > afterSeq {
-			return &b
-		}
-	}
-	return nil
 }
 
 // countWhere returns how many emitted messages satisfy pred.

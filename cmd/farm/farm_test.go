@@ -2,6 +2,7 @@
 package main
 
 import (
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ func testConfig(batch int, horizon int64) config {
 		horizon:     horizon,
 		actInterval: 5,
 		maxEpisodes: 0,
+		numUnits:    game.InitialUnits,
 	}
 }
 
@@ -47,10 +49,15 @@ func policyFor(obs game.Observation) game.Action {
 	return game.Action{Cmd: game.ActionMoveTo, Target: contract.Vec2{X: 100, Y: 75}}
 }
 
+// actionsFor derives one action per emitted env, in emitted (parallel) order,
+// reading the obs from the ring via the message's slot_indices.
 func actionsFor(b ObsBatchReady, ring *ring, policy func(game.Observation) game.Action) []ActionMsg {
-	out := make([]ActionMsg, 0, len(b.Envs))
-	for i := 0; i < b.Count; i++ {
-		planes, scalars, _ := ring.readSlot(b.SlotBase + i)
+	out := make([]ActionMsg, 0, len(b.SlotIndices))
+	for i := 0; i < len(b.SlotIndices); i++ {
+		planes, scalars, err := ring.readSlot(b.SlotIndices[i])
+		if err != nil {
+			panic(err)
+		}
 		obs := game.Observation{Width: 200, Height: 150, Planes: planes, Scalars: scalars}
 		act := policy(obs)
 		msg := ActionMsg{Cmd: int(act.Cmd)}
@@ -60,6 +67,16 @@ func actionsFor(b ObsBatchReady, ring *ring, policy func(game.Observation) game.
 		out = append(out, msg)
 	}
 	return out
+}
+
+// tickOf reads an env's tick back out of its ring scalars (tick_frac * N).
+func tickOf(t *testing.T, ring *ring, slot int) int64 {
+	t.Helper()
+	_, scalars, err := ring.readSlot(slot)
+	if err != nil {
+		t.Fatalf("readSlot(%d): %v", slot, err)
+	}
+	return int64(math.Round(float64(scalars[game.ObsScalarTick]) * float64(game.ObsTickHorizon)))
 }
 
 // TestFarmDeterminismSmoke runs two identical farms side by side and asserts
@@ -75,17 +92,21 @@ func TestFarmDeterminismSmoke(t *testing.T) {
 		<-doneB
 	}()
 
-	lastSeqA, lastSeqB := int64(0), int64(0)
 	for epoch := 0; epoch < 3; epoch++ {
-		bA := waitBatch(t, ioA, lastSeqA)
-		bB := waitBatch(t, ioB, lastSeqB)
-		lastSeqA, lastSeqB = bA.BatchSeq, bB.BatchSeq
-		if bA.BatchSeq != bB.BatchSeq || bA.Count != bB.Count {
-			t.Fatalf("batch divergence: A seq=%d count=%d B seq=%d count=%d", bA.BatchSeq, bA.Count, bB.BatchSeq, bB.Count)
+		bA := waitBatch(t, ioA, epoch+1)
+		bB := waitBatch(t, ioB, epoch+1)
+		if len(bA.EnvIDs) != len(bB.EnvIDs) {
+			t.Fatalf("batch divergence: A envs=%d B envs=%d", len(bA.EnvIDs), len(bB.EnvIDs))
 		}
-		for i := 0; i < bA.Count; i++ {
-			pA, sA, _ := ringA.readSlot(bA.SlotBase + i)
-			pB, sB, _ := ringB.readSlot(bB.SlotBase + i)
+		for i := 0; i < len(bA.EnvIDs); i++ {
+			if bA.EnvIDs[i] != bB.EnvIDs[i] {
+				t.Fatalf("slot %d env divergence: A=%d B=%d", i, bA.EnvIDs[i], bB.EnvIDs[i])
+			}
+			if bA.SlotIndices[i] != bB.SlotIndices[i] {
+				t.Fatalf("slot %d ring-slot divergence: A=%d B=%d", i, bA.SlotIndices[i], bB.SlotIndices[i])
+			}
+			pA, sA, _ := ringA.readSlot(bA.SlotIndices[i])
+			pB, sB, _ := ringB.readSlot(bB.SlotIndices[i])
 			if len(pA) != len(pB) || len(sA) != len(sB) {
 				t.Fatalf("slot %d length divergence: A %d/%d B %d/%d", i, len(pA), len(sA), len(pB), len(sB))
 			}
@@ -99,14 +120,11 @@ func TestFarmDeterminismSmoke(t *testing.T) {
 					t.Fatalf("slot %d scalar %d divergence: A=%v B=%v", i, j, sA[j], sB[j])
 				}
 			}
-			if bA.Envs[i].Tick != bB.Envs[i].Tick {
-				t.Fatalf("slot %d tick divergence: A=%d B=%d", i, bA.Envs[i].Tick, bB.Envs[i].Tick)
-			}
 		}
 		// apply the same scripted actions to both farms
 		actions := actionsFor(bA, ringA, policyFor)
-		ioA.push(Actions{BatchSeq: bA.BatchSeq, Actions: actions})
-		ioB.push(Actions{BatchSeq: bB.BatchSeq, Actions: actions})
+		ioA.push(Actions{BatchSeq: int64(epoch + 1), Actions: actions})
+		ioB.push(Actions{BatchSeq: int64(epoch + 1), Actions: actions})
 	}
 
 	// Digests match when the farms agree on ticks (the scripted policy is
@@ -128,17 +146,13 @@ func TestFreezeLossless(t *testing.T) {
 	}()
 
 	// Epoch 0: wait for the batch.
-	b0 := waitBatch(t, io, 0)
-	if b0.BatchSeq != 1 {
-		t.Fatalf("first batch seq = %d, want 1", b0.BatchSeq)
-	}
-
-	// Snapshot ticks pre-freeze.
-	preFreezeTicks := make([]int64, len(f.pool))
-	preFreezeDigests := make([]string, len(f.pool))
-	for i, e := range f.pool {
-		preFreezeTicks[i] = e.tick
-		preFreezeDigests[i] = e.digest.Hex()
+	b0 := waitBatch(t, io, 1)
+	// snapshot ticks/digests pre-freeze, keyed by env id
+	preFreezeTicks := make(map[int]int64)
+	preFreezeDigests := make(map[int]string)
+	for i := 0; i < len(f.pool); i++ {
+		preFreezeTicks[f.pool[i].id] = f.pool[i].tick
+		preFreezeDigests[f.pool[i].id] = f.pool[i].digest.Hex()
 	}
 
 	// Freeze mid-flight (the trainer never sent actions).
@@ -157,12 +171,13 @@ func TestFreezeLossless(t *testing.T) {
 	if ep := episodeEnds(io); len(ep) != 0 {
 		t.Fatalf("episode_end emitted while frozen: %v", ep)
 	}
-	for i, e := range f.pool {
-		if e.tick != preFreezeTicks[i] {
-			t.Fatalf("env %d tick advanced while frozen: pre=%d after=%d", i, preFreezeTicks[i], e.tick)
+	for i := 0; i < len(f.pool); i++ {
+		e := f.pool[i]
+		if e.tick != preFreezeTicks[e.id] {
+			t.Fatalf("env %d tick advanced while frozen: pre=%d after=%d", e.id, preFreezeTicks[e.id], e.tick)
 		}
-		if e.digest.Hex() != preFreezeDigests[i] {
-			t.Fatalf("env %d digest changed while frozen", i)
+		if e.digest.Hex() != preFreezeDigests[e.id] {
+			t.Fatalf("env %d digest changed while frozen", e.id)
 		}
 	}
 
@@ -171,20 +186,17 @@ func TestFreezeLossless(t *testing.T) {
 
 	// The await phase resumes for the SAME batch; send the actions.
 	actions := actionsFor(b0, ring, policyFor)
-	io.push(Actions{BatchSeq: b0.BatchSeq, Actions: actions})
+	io.push(Actions{BatchSeq: 1, Actions: actions})
 
-	b1 := waitBatch(t, io, b0.BatchSeq)
-	if b1.BatchSeq != b0.BatchSeq+1 {
-		t.Fatalf("post-unfreeze batch seq = %d, want %d", b1.BatchSeq, b0.BatchSeq+1)
-	}
+	b1 := waitBatch(t, io, 2)
 
 	// The batch must reflect the frozen tick base: the decision tick applied
 	// post-unfreeze moved each env one tick forward, plus the catch-up to
 	// the next decision point — never from scratch.
-	for _, env := range b1.Envs {
-		preTick := preFreezeTicks[env.EnvID]
-		if env.Tick <= preTick {
-			t.Fatalf("slot %d tick went backwards: pre-freeze=%d after=%d", env.EnvID, preTick, env.Tick)
+	for i, envID := range b1.EnvIDs {
+		tickAfter := tickOf(t, ring, b1.SlotIndices[i])
+		if tickAfter <= preFreezeTicks[envID] {
+			t.Fatalf("slot %d tick went backwards: pre-freeze=%d after=%d", envID, preFreezeTicks[envID], tickAfter)
 		}
 	}
 }

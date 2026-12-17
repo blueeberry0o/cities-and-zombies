@@ -91,6 +91,7 @@ func newEnv(id int, p Params, epSeq int64) *envState {
 	w.SetWaveGrowth(p.WaveGrowth)
 	w.SetWaveInterval(p.WaveInterval)
 	w.SetScoreWeight(p.ScoreWeight)
+	w.SetNumUnits(p.NumUnits)
 	digest := game.NewStateHasher(game.Width, game.Height)
 	digest.Add(0, w.Snapshot())
 	return &envState{
@@ -128,6 +129,7 @@ func (f *farm) paramsFor(epSeq int64) Params {
 		WaveGrowth:   f.cfg.waveGrowth,
 		WaveInterval: f.cfg.waveInt,
 		ScoreWeight:  f.cfg.scoreWt,
+		NumUnits:     f.cfg.numUnits,
 	}
 }
 
@@ -226,19 +228,15 @@ func (f *farm) emitBatch(io farmIO) error {
 	if seq%2 == 0 {
 		base = f.cfg.batch
 	}
-	headers := make([]EnvHeader, 0, len(active))
+	envIDs := make([]int, 0, len(active))
+	slotIndices := make([]int, 0, len(active))
 	for i, e := range active {
 		obs := game.EncodeObservation(e.world.Snapshot())
 		if err := f.ring.writeSlot(base+i, obs.Planes, obs.Scalars); err != nil {
 			return err
 		}
-		headers = append(headers, EnvHeader{
-			EnvID:      e.id,
-			EpisodeSeq: e.epSeq,
-			Seed:       e.params.Seed,
-			Tick:       e.tick,
-			ParamsHash: e.params.hash(),
-		})
+		envIDs = append(envIDs, e.id)
+		slotIndices = append(slotIndices, base+i)
 	}
 	if err := f.ring.flush(); err != nil {
 		return err
@@ -246,11 +244,8 @@ func (f *farm) emitBatch(io farmIO) error {
 	if err := io.Emit(ObsBatchReady{
 		Type:          MsgObsBatchReady,
 		SchemaVersion: game.ObsSchemaVersion,
-		BatchSeq:      seq,
-		Count:         len(active),
-		SlotBase:      base,
-		SlotBytes:     SlotBytes,
-		Envs:          headers,
+		EnvIDs:        envIDs,
+		SlotIndices:   slotIndices,
 	}); err != nil {
 		return err
 	}
@@ -314,7 +309,7 @@ func (f *farm) emitEpisodeEnd(io farmIO, e *envState, outcome string, snap contr
 		EpisodeSeq:    e.epSeq,
 		Seed:          e.params.Seed,
 		Ticks:         e.tick,
-		Score:         snap.Score,
+		FinalScore:    snap.Score,
 		Outcome:       outcome,
 		ParamsHash:    e.params.hash(),
 		Digest:        e.digest.Hex(),

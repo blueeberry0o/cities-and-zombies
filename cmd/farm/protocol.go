@@ -5,16 +5,16 @@
 //   - Control plane: stdio JSON-lines between the farm (Go) and the trainer
 //     (Python). One JSON object per line; exactly six message types, with
 //     fields per the protocol:
-//     obs_batch_ready  (farm -> trainer) observation batch ready, carries
-//     slot offsets into the data plane (plus per-env headers)
+//     obs_batch_ready  (farm -> trainer) observation batch ready, carrying
+//     parallel env_ids/slot_indices lists (§3a, FROZEN)
 //     actions         (trainer -> farm) per-env commands inline (tiny)
 //     freeze          (trainer -> farm) stop episode advancement
 //     unfreeze        (trainer -> farm) resume episode advancement
 //     episode_end     (farm -> trainer) one episode terminated
 //     shutdown        (either side)     clean termination
-//   - Data plane: memory-mapped binary file, a ring of float32 slots, each
-//     slot holding one env's encoding (C_spatial*H*W floats + scalars).
-//     obs_batch_ready carries the slot base + count + bytes-per-slot.
+//   - Data plane: memory-mapped binary file (ring of float32 slots, §3a).
+//     obs_batch_ready carries slot indices, never the tensors themselves
+//     (the whole point of the mmap data plane).
 //
 // Every control-plane message carries schema_version; the farm hard-errors at
 // startup if its compiled-in ObsSchemaVersion is not the protocol's v1 (the
@@ -43,27 +43,14 @@ const (
 	MsgShutdown      = "shutdown"
 )
 
-// EnvHeader identifies one episode inside a batch.
-type EnvHeader struct {
-	EnvID      int    `json:"env_id"`
-	EpisodeSeq int64  `json:"episode_seq"`
-	Seed       int64  `json:"seed"`
-	Tick       int64  `json:"tick"`
-	ParamsHash string `json:"params_hash"`
-}
-
-// ObsBatchReady is the farm -> trainer batch-ready signal. The observation
-// tensors themselves live in the data plane (ring); they are NOT carried in
-// the envelope (the whole point of the mmap data plane — JSON-lines would
-// serialize ~150MB/s of floats per step).
+// ObsBatchReady is the farm -> trainer batch-ready signal (§3a, FROZEN). The
+// observation tensors live in the data plane (ring), NOT in the envelope.
+// env_ids and slot_indices are parallel lists (len == env count).
 type ObsBatchReady struct {
-	Type          string      `json:"type"`
-	SchemaVersion int         `json:"schema_version"`
-	BatchSeq      int64       `json:"batch_seq"`
-	Count         int         `json:"count"`
-	SlotBase      int         `json:"slot_base"`
-	SlotBytes     int         `json:"slot_bytes"`
-	Envs          []EnvHeader `json:"envs"`
+	Type          string `json:"type"`
+	SchemaVersion int    `json:"schema_version"`
+	EnvIDs        []int  `json:"env_ids"`
+	SlotIndices   []int  `json:"slot_indices"`
 }
 
 // CellTarget is the (x, y) cell of a target. Nil in actions means "no
@@ -92,8 +79,9 @@ type Actions struct {
 
 // EpisodeEnd is the farm -> trainer termination signal for one episode
 // (protocol §5: env_id, seed, params hash, ticks, final score, outcome,
-// schema version; digest is folded in as well — it is the canonical state
-// chain and costs nothing).
+// schema version; episode_seq and digest are folded in as extras — digest is
+// the canonical state chain, episode_seq aids replay/dedup; the reference
+// reader ignores extras).
 type EpisodeEnd struct {
 	Type          string `json:"type"`
 	SchemaVersion int    `json:"schema_version"`
@@ -101,7 +89,7 @@ type EpisodeEnd struct {
 	EpisodeSeq    int64  `json:"episode_seq"`
 	Seed          int64  `json:"seed"`
 	Ticks         int64  `json:"ticks"`
-	Score         int64  `json:"score"`
+	FinalScore    int64  `json:"final_score"`
 	Outcome       string `json:"outcome"`
 	ParamsHash    string `json:"params_hash"`
 	Digest        string `json:"digest"`

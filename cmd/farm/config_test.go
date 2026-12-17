@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"citiesandzombies/contract"
 	"citiesandzombies/game"
 )
 
@@ -38,6 +39,9 @@ func TestParseFlagsDefaults(t *testing.T) {
 	if cfg.maxEpisodes != 0 {
 		t.Fatalf("maxEpisodes = %d, want 0 (unlimited)", cfg.maxEpisodes)
 	}
+	if cfg.numUnits != game.InitialUnits {
+		t.Fatalf("numUnits = %d, want %d (InitialUnits)", cfg.numUnits, game.InitialUnits)
+	}
 	if cfg.mmapPath != "" {
 		t.Fatalf("mmapPath = %q, want empty (resolved by caller)", cfg.mmapPath)
 	}
@@ -54,6 +58,7 @@ func TestParseFlagsExplicit(t *testing.T) {
 		"-actinterval", "2",
 		"-mmap", "/tmp/xyz.bin",
 		"-max-episodes", "3",
+		"-numunits", "8",
 	}, io.Discard)
 	if err != nil {
 		t.Fatalf("parseFlags: %v", err)
@@ -85,6 +90,9 @@ func TestParseFlagsExplicit(t *testing.T) {
 	if cfg.maxEpisodes != 3 {
 		t.Fatalf("maxEpisodes = %d, want 3", cfg.maxEpisodes)
 	}
+	if cfg.numUnits != 8 {
+		t.Fatalf("numUnits = %d, want 8", cfg.numUnits)
+	}
 }
 
 func TestParseFlagsValidationErrors(t *testing.T) {
@@ -94,6 +102,7 @@ func TestParseFlagsValidationErrors(t *testing.T) {
 		{"-actinterval", "0"},
 		{"-waveinterval", "0"},
 		{"-max-episodes", "-1"},
+		{"-numunits", "-1"},
 	}
 	for _, args := range cases {
 		if _, err := parseFlags(args, io.Discard); err == nil {
@@ -123,5 +132,66 @@ func TestResolvedMmapDefaults(t *testing.T) {
 	cfg.mmapPath = "/tmp/explicit.bin"
 	if got := cfg.resolvedMmap(); got != "/tmp/explicit.bin" {
 		t.Fatalf("resolvedMmap explicit = %q, want /tmp/explicit.bin", got)
+	}
+}
+
+// TestNumUnitsParamsHashReflectsKnob pins that the curriculum knob flows into
+// params_hash: two configs differing only in numUnits must hash differently,
+// and the same knob must produce the same hash.
+func TestNumUnitsParamsHashReflectsKnob(t *testing.T) {
+	base := Params{
+		Seed:         42,
+		HorizonTicks: 15,
+		ActInterval:  5,
+		WaveGrowth:   game.WaveGrowth,
+		WaveInterval: game.WaveInterval,
+		ScoreWeight:  game.ScoreWeight,
+		NumUnits:     4,
+	}
+	if base.NumUnits != 4 {
+		t.Fatalf("NumUnits = %d", base.NumUnits)
+	}
+	sameKnob := base
+	sameKnob.NumUnits = 4
+	if base.hash() != sameKnob.hash() {
+		t.Fatal("identical params must produce identical hashes")
+	}
+	differentKnob := base
+	differentKnob.NumUnits = 8
+	if base.hash() == differentKnob.hash() {
+		t.Fatal("different numUnits must produce different params hashes")
+	}
+	if len(base.hash()) != 64 {
+		t.Fatalf("params hash = %q, want 64 hex chars", base.hash())
+	}
+}
+
+// TestNumUnitsAppliedToEpisodeKnobs pins that the farm (via Params) applies
+// SetNumUnits: a fresh env built with numUnits=N must have N initial units.
+// The published entity projection is rebuilt by Step (not at construction),
+// so one nil-command step is taken before counting — the same published
+// snapshot the obs encoder consumes.
+func TestNumUnitsAppliedToEpisodeKnobs(t *testing.T) {
+	for _, n := range []int{0, 4, 8} {
+		p := Params{
+			Seed:         42,
+			HorizonTicks: 15,
+			ActInterval:  5,
+			WaveGrowth:   game.WaveGrowth,
+			WaveInterval: game.WaveInterval,
+			ScoreWeight:  game.ScoreWeight,
+			NumUnits:     n,
+		}
+		e := newEnv(7, p, 0)
+		e.world.Step(nil)
+		got := 0
+		for _, ent := range e.world.Snapshot().Entities {
+			if ent.Kind == contract.KindUnit {
+				got++
+			}
+		}
+		if got != n {
+			t.Fatalf("numUnits=%d: alive units = %d", n, got)
+		}
 	}
 }

@@ -1,20 +1,29 @@
-// ring.go — Story 11 T5: the data plane (memory-mapped ring of float32 slots).
+// ring.go — Story 11 T5 (+ §3a conformance): the data plane
+// (memory-mapped ring of float32 slots).
 //
-// Layout (per STORY_11_PROTOCOL.md §3, mmap variant):
+// Layout per STORY_11_PROTOCOL.md §3a (FROZEN — byte-exact spec, ratified by
+// the Python reader ml/protocol.py):
 //
-//	file size  = slotCount * slotBytes   (pure data; no header)
-//	slot i     = byte offset i * slotBytes
-//	slotFloats = ObsPlaneCount*Width*Height + ObsScalarCount
-//	            = 5*150*200 + 5 = 150005 floats = 600020 bytes
+//	file size = HeaderBytes + slotCount * SlotBytes   (little-endian)
+//	bytes 0..7   magic "CNZ-PDR1" (8 ASCII bytes)
+//	bytes 8..11  uint32 version (= 1)
+//	bytes 12..15 uint32 slot_count
+//	bytes 16..23 uint64 slot_size_bytes (= 600020)
+//	slot i at byte offset HeaderBytes + i * SlotBytes
 //
-// Each slot holds ONE env's encoding: planes (channel-major, row-major within
-// a plane) followed by scalars — exactly the Observation layout. obs_batch_ready
-// carries slot_base + count + slot_bytes; the trainer maps the file read-only
-// and reads slots [slot_base, slot_base+count).
+// Each slot holds ONE env's encoding: planes (5*150*200 float32, channel-major
+// C-order — channel c at [c*150*200, (c+1)*150*200), row-major y*Width+x), then
+// 5 float32 scalars in the frozen order (tick_frac, wave_frac, alive_frac,
+// score_frac, resources_frac) — exactly the Observation layout.
 //
 // The ring is double-buffered: with `batch` envs per batch, the capacity is
 // 2*batch and the slot base passed to the trainer alternates 0 / batch, so a
 // batch can be written while the trainer is still reading the previous batch.
+//
+// Hard-error discipline (never silently reconcile): the writer refuses to
+// open a file whose existing header disagrees with the in-memory spec
+// (magic/version/slot_count/slot_size), and refuses to start at all if the
+// compiled-in layout constants disagree with the frozen spec.
 package main
 
 import (
@@ -26,6 +35,21 @@ import (
 
 	"citiesandzombies/game"
 )
+
+// Ring layout constants (§3a — FROZEN, verified against the Python reader).
+const (
+	// ringVersion is the data-plane format version (protocol v1).
+	ringVersion = 1
+	// HeaderBytes is the fixed little-endian header size (magic + version +
+	// slot_count + slot_size_bytes).
+	HeaderBytes = 24
+	// ringMagic is the 8-byte little-endian magic.
+	ringMagic = "CNZ-PDR1"
+	// defaultSlotBytes is the frozen per-slot size: (5*150*200 + 5) float32.
+	defaultSlotBytes = 600020
+)
+
+var ringMagicBytes = []byte(ringMagic)
 
 // SlotFloats is the fixed per-env slot size in floats (5 planes * 150x200 + 5 scalars).
 const (
@@ -42,24 +66,76 @@ type ring struct {
 }
 
 // openRing creates-or-opens the mmap file at path with slotCount slots and
-// maps it read-write. An existing file with the wrong size is truncated to
-// the required size (the file is a private scratch buffer, not a checkpoint).
+// maps it read-write. An existing file whose header disagrees with the spec
+// (magic, version, slot_count or slot_size) is a hard error — never silently
+// truncated or reconciled. An empty or absent file is initialized fresh.
 func openRing(path string, slotCount int) (*ring, error) {
 	if slotCount < 1 {
 		return nil, fmt.Errorf("ring: slotCount must be >= 1 (got %d)", slotCount)
 	}
-	if SlotBytes != SlotFloats*4 {
-		return nil, fmt.Errorf("ring: inconsistent layout constants (%d vs %d)", SlotBytes, SlotFloats*4)
+	// Compile-time spec check: the writer must agree with the frozen §3a
+	// layout, never drift from it.
+	if SlotBytes != defaultSlotBytes {
+		return nil, fmt.Errorf("ring: slot size %d != frozen spec %d (magic CNZ-PDR1, §3a)", SlotBytes, defaultSlotBytes)
 	}
+	if SlotFloats != game.ObsPlaneCount*game.Width*game.Height+game.ObsScalarCount {
+		return nil, fmt.Errorf("ring: slot floats %d inconsistent with game constants", SlotFloats)
+	}
+
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("ring: open %s: %w", path, err)
 	}
-	size := int64(slotCount) * int64(SlotBytes)
+
+	// Existing non-empty file: verify the header byte-for-byte and refuse on
+	// any mismatch. Only a fully-matching header may be truncated and reused.
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("ring: stat %s: %w", path, err)
+	}
+	if st.Size() > 0 {
+		header := make([]byte, HeaderBytes)
+		if _, err := f.ReadAt(header, 0); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("ring: read existing header %s: %w", path, err)
+		}
+		if string(header[0:8]) != ringMagic {
+			f.Close()
+			return nil, fmt.Errorf("ring: existing file magic %q != frozen %q — refusing to reconcile", header[0:8], ringMagic)
+		}
+		if v := binary.LittleEndian.Uint32(header[8:12]); v != ringVersion {
+			f.Close()
+			return nil, fmt.Errorf("ring: existing file version %d != frozen %d", v, ringVersion)
+		}
+		if n := binary.LittleEndian.Uint32(header[12:16]); int(n) != slotCount {
+			f.Close()
+			return nil, fmt.Errorf("ring: existing file slot_count %d != requested %d", n, slotCount)
+		}
+		if s := binary.LittleEndian.Uint64(header[16:24]); int(s) != SlotBytes {
+			f.Close()
+			return nil, fmt.Errorf("ring: existing file slot_size %d != frozen %d", s, SlotBytes)
+		}
+	}
+
+	size := int64(HeaderBytes) + int64(slotCount)*int64(SlotBytes)
 	if err := f.Truncate(size); err != nil {
 		f.Close()
 		return nil, fmt.Errorf("ring: resize %s: %w", path, err)
 	}
+
+	// Write the §3a header at offset 0 (magic + version + slot_count +
+	// slot_size_bytes, little-endian).
+	header := make([]byte, HeaderBytes)
+	copy(header[0:8], ringMagicBytes)
+	binary.LittleEndian.PutUint32(header[8:12], ringVersion)
+	binary.LittleEndian.PutUint32(header[12:16], uint32(slotCount))
+	binary.LittleEndian.PutUint64(header[16:24], uint64(SlotBytes))
+	if _, err := f.WriteAt(header, 0); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("ring: write header %s: %w", path, err)
+	}
+
 	data, err := syscall.Mmap(int(f.Fd()), 0, int(size), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
 	if err != nil {
 		f.Close()
@@ -70,7 +146,7 @@ func openRing(path string, slotCount int) (*ring, error) {
 
 // writeSlot copies one env's encoding (planes followed by scalars) into the
 // given slot. planes must be ObsPlaneCount*Width*Height floats; scalars must
-// be ObsScalarCount floats.
+// be ObsScalarCount floats. Slots live at byte offset HeaderBytes + i*SlotBytes.
 func (r *ring) writeSlot(slot int, planes []float32, scalars []float32) error {
 	if slot < 0 || slot >= r.slotCount {
 		return fmt.Errorf("ring: slot %d out of range [0, %d)", slot, r.slotCount)
@@ -81,7 +157,7 @@ func (r *ring) writeSlot(slot int, planes []float32, scalars []float32) error {
 	if len(scalars) != game.ObsScalarCount {
 		return fmt.Errorf("ring: obs scalars len = %d, want %d", len(scalars), game.ObsScalarCount)
 	}
-	base := slot * r.slotBytes
+	base := HeaderBytes + slot*r.slotBytes
 	copy(r.data[base:base+len(planes)*4], floatsToBytes(planes))
 	copy(r.data[base+len(planes)*4:base+(len(planes)+len(scalars))*4], floatsToBytes(scalars))
 	return nil
@@ -94,7 +170,7 @@ func (r *ring) readSlot(slot int) (planes []float32, scalars []float32, err erro
 	if slot < 0 || slot >= r.slotCount {
 		return nil, nil, fmt.Errorf("ring: slot %d out of range [0, %d)", slot, r.slotCount)
 	}
-	base := slot * r.slotBytes
+	base := HeaderBytes + slot*r.slotBytes
 	nb := len(r.data)
 	if base+r.slotBytes > nb {
 		return nil, nil, fmt.Errorf("ring: slot %d past data end (%d < %d)", slot, nb, base+r.slotBytes)
