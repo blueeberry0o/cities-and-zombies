@@ -24,27 +24,27 @@
 
 ### Phase 2: Policy boundary (stdio/JSON-lines)
 
-**T5 [FARM]**: Policy boundary protocol — define message format (observation in, action out, episode terminates with outcome). Transport-agnostic, same shape works for v2 in-process. JSON-lines for v1 stdio.
+**T5 [FARM] — IN PROGRESS (dispatched 19:22)**: Policy boundary protocol — define message format (observation in, action out, episode terminates with outcome). Transport-agnostic, same shape works for v2 in-process. JSON-lines for v1 stdio.
 
-**T6 [FARM]**: Freeze backpressure — freeze command halts farm when trainer buffer full. Lossless by construction (sim pure, tick-driven: frozen = no game time elapses). Part of policy-boundary protocol, not bolt-on (row 68).
+**T6 [FARM] — IN PROGRESS**: Freeze backpressure — freeze command halts farm when trainer buffer full. Lossless by construction (sim pure, tick-driven: frozen = no game time elapses). Part of policy-boundary protocol, not bolt-on (row 68).
 
-**T7 [FARM]**: Environment farm — cmd/farm generalized from cmd/bench. Worker pool of (seed, params) worlds, batched observations (batch=64 initial), synchronous loop (farm generates batch → GPU trains → farm gets new policy → repeat).
+**T7 [FARM] — IN PROGRESS**: Environment farm — cmd/farm generalized from cmd/bench. Worker pool of (seed, params) worlds, batched observations (batch=64 initial), synchronous loop (farm generates batch → GPU trains → farm gets new policy → repeat).
 
-**T8 [FARM]**: Batch assembly — collect observations from worker pool, send to trainer, receive actions, apply to sim. Batch=64 initial, scale up if GPU utilization low (row 60).
+**T8 [FARM] — IN PROGRESS**: Batch assembly — collect observations from worker pool, send to trainer, receive actions, apply to sim. Batch=64 initial, scale up if GPU utilization low (row 60).
 
 **Dependency**: T5-T8 depend on T1-T4 (observation/action shapes must exist). T6 depends on T5 (freeze is part of protocol). T7-T8 depend on T5 (boundary must exist).
 
 ### Phase 3: PPO trainer (Python side)
 
-**T9 [TRAINER]**: PPO trainer — fp32 training, ~20M-param medium CNN, standard PPO implementation (policy gradient, learns stochastic policy, optimizes advantage). Terminal-only reward (row 70).
+**T9 [TRAINER] — COMMITTED b18b651, awaiting final report**: PPO trainer — fp32 training, ~20M-param medium CNN, standard PPO implementation (policy gradient, learns stochastic policy, optimizes advantage). Terminal-only reward (row 70).
 
-**T10 [TRAINER]**: Action masking — mask illegal actions (insufficient resources, occupied cell) in trainer to accelerate learning. Contra accepted: masked space during training differs from full space at play time. Sim stays silent no-op (row 73).
+**T10 [TRAINER] — COMMITTED 80f4ed5, awaiting final report**: Action masking — mask illegal actions (insufficient resources, occupied cell) in trainer to accelerate learning. Contra accepted: masked space during training differs from full space at play time. Sim stays silent no-op (row 73).
 
-**T11 [TRAINER]**: Curriculum — PARAM-based via existing per-World knobs (-wavegrowth, -waveinterval, unit counts). Grid stays fixed 200×150 (row 69). Early training = gentler params, ramping toward shipped defaults.
+**T11 [TRAINER] — COMMITTED ee49bb0, awaiting final report**: Curriculum — PARAM-based via existing per-World knobs (-wavegrowth, -waveinterval, unit counts). Grid stays fixed 200×150 (row 69). Early training = gentler params, ramping toward shipped defaults.
 
-**T12 [TRAINER]**: Export format — observation/action tensors exportable (npz/safetensors/arrow) for archival and schema versioning. Farm and trainer colocated on Blackwell box (row 67), so cross-machine transfer not v1 requirement.
+**T12 [TRAINER] — COMMITTED 2ec3422, awaiting final report**: Export format — observation/action tensors exportable (npz/safetensors/arrow) for archival and schema versioning. Farm and trainer colocated on Blackwell box (row 67), so cross-machine transfer not v1 requirement.
 
-**T13 [TRAINER]**: Divergence artifact — command sequence + state snapshots at decision points (row 76). Snapshots are fixed-shape plane tensors (same schema as observations). Richer than txlog hash chain, cheaper than full transaction trace.
+**T13 [TRAINER] — COMMITTED 736b32c, awaiting final report**: Divergence artifact — command sequence + state snapshots at decision points (row 76). Snapshots are fixed-shape plane tensors (same schema as observations). Richer than txlog hash chain, cheaper than full transaction trace.
 
 **Dependency**: T9-T13 depend on T5 (policy boundary must exist). T10-T13 can run in parallel within [TRAINER] owner.
 
