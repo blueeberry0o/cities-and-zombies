@@ -33,12 +33,12 @@ func TestFreezeOrdering(t *testing.T) {
 	// order, and the gate transitions in that same order. Simulate a mixed
 	// stream and assert the final state matches the LAST relevant message.
 	g := &freezeGate{}
-	g.Freeze()    // 1st freeze
-	g.Unfreeze()  // 1st unfreeze
-	g.Freeze()    // 2nd freeze
-	g.Freeze()    // 3rd freeze (no-op)
-	g.Unfreeze()  // 2nd unfreeze
-	g.Unfreeze()  // 3rd unfreeze (no-op)
+	g.Freeze()   // 1st freeze
+	g.Unfreeze() // 1st unfreeze
+	g.Freeze()   // 2nd freeze
+	g.Freeze()   // 3rd freeze (no-op)
+	g.Unfreeze() // 2nd unfreeze
+	g.Unfreeze() // 3rd unfreeze (no-op)
 	if g.Frozen() {
 		t.Fatal("gate should be unfrozen after the final Unfreeze()")
 	}
