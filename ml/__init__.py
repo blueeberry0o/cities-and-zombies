@@ -10,15 +10,14 @@ Layering (frozen seam, STORY_11_PROTOCOL.md):
   - Schema is versioned (ObsSchemaVersion). Checkpoints/exports record it and
     mismatched ones are hard errors, never silent (protocol section 6).
 
-Modules:
+Modules (landed so far):
   schema      — frozen schema constants + action format (mirror of the seam)
   model       — ~20M-param medium CNN (AlphaZero-style), configurable
   ppo         — PPO trainer (T9): rollout, GAE, clipped-surrogate update
-  masking     — action masking (T10): zero illegal action logits
-  curriculum  — PARAM-based curriculum (T11): -wavegrowth / -waveinterval ramp
-  export      — tensor export (T12): npz (+ optional safetensors), versioned
-  divergence  — divergence artifact (T13): command sequence + snapshot diff
-  protocol    — control-plane client + data-plane reader + schema check
+  masking     — action masking (T10): illegal-action masking
+
+Planned (later tasks): curriculum (T11), export (T12), divergence (T13),
+protocol consumer (control-plane client + data-plane reader).
 """
 
 from . import schema
