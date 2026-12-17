@@ -2,7 +2,9 @@
 //
 // The real cmd/bench binary (package main — built once in TestMain) is
 // exec'd with a small games/ticks config. Assert DETERMINISM PASS and an
-// exit code of 0 — the same contract the CI regression hook keys on.
+// exit code of 0 — the same contract the CI regression hook keys on. The
+// determinism check requires -statehash (OFF by default since the bench
+// measured raw sim speed), so it is passed explicitly here.
 package integration
 
 import (
@@ -16,7 +18,7 @@ func TestBenchSmoke(t *testing.T) {
 		t.Fatal("bench binary missing — TestMain failed to build it")
 	}
 
-	cmd := exec.Command(benchBin, "-games", "2", "-seed", "42", "-max-ticks", "200")
+	cmd := exec.Command(benchBin, "-games", "2", "-seed", "42", "-max-ticks", "200", "-statehash")
 	var out, errBuf strings.Builder
 	cmd.Stdout = &out
 	cmd.Stderr = &errBuf

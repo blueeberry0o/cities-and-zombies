@@ -32,6 +32,9 @@ func TestParseFlagsDefaults(t *testing.T) {
 	if cfg.maxTicks != 2000 {
 		t.Errorf("maxTicks = %d, want 2000", cfg.maxTicks)
 	}
+	if cfg.stateHash {
+		t.Errorf("stateHash = %v, want false (default off: raw sim speed like a non-debug session)", cfg.stateHash)
+	}
 }
 
 // Explicit flags are parsed and validated.
@@ -43,11 +46,12 @@ func TestParseFlagsExplicit(t *testing.T) {
 		"-waveinterval", "40",
 		"-scoreweight", "2.5",
 		"-max-ticks", "90",
+		"-statehash",
 	}, io.Discard)
 	if err != nil {
 		t.Fatalf("parseFlags error = %v", err)
 	}
-	if cfg.games != 7 || cfg.seed != 123 || cfg.waveGrowth != 1.5 || cfg.waveInterval != 40 || cfg.scoreWeight != 2.5 || cfg.maxTicks != 90 {
+	if cfg.games != 7 || cfg.seed != 123 || cfg.waveGrowth != 1.5 || cfg.waveInterval != 40 || cfg.scoreWeight != 2.5 || cfg.maxTicks != 90 || !cfg.stateHash {
 		t.Errorf("explicit parse = %+v", cfg)
 	}
 }

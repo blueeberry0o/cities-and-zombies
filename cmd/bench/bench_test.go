@@ -52,7 +52,7 @@ func TestDistinctDigests(t *testing.T) {
 // runGame: same seed, same stream -> identical digests and ticks across
 // two in-process runs (this is the acceptance-criterion determinism check).
 func TestRunGameDeterminism(t *testing.T) {
-	cfg := config{games: 1, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 120}
+	cfg := config{games: 1, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 120, stateHash: true}
 	a := runGame(cfg)
 	b := runGame(cfg)
 	if a.digest != b.digest {
@@ -75,7 +75,7 @@ func TestRunGameDeterminism(t *testing.T) {
 
 // runBench: a tiny 2-game run is deterministic and PASSES the check.
 func TestRunBenchDeterminism(t *testing.T) {
-	cfg := config{games: 2, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 80}
+	cfg := config{games: 2, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 80, stateHash: true}
 	outcome := runBench(cfg)
 	if !outcome.determinismOk {
 		t.Errorf("determinism = FAIL, want PASS (distinct digests: %d)", len(outcome.distinct))
@@ -94,9 +94,37 @@ func TestRunBenchDeterminism(t *testing.T) {
 	}
 }
 
+// With statehash OFF (the default), no digests are folded: every digest
+// stays empty, the summary line carries determinism=off, and the human
+// report shows DETERMINISM: SKIP. Throughput stats still work.
+func TestBenchStateHashOff(t *testing.T) {
+	cfg := config{games: 2, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 40}
+	outcome := runBench(cfg)
+	for i, r := range outcome.results {
+		if r.digest != "" {
+			t.Errorf("game %d digest = %q, want empty (statehash off)", i, r.digest)
+		}
+		if r.ticks <= 0 {
+			t.Errorf("game %d ticks = %d, want > 0", i, r.ticks)
+		}
+	}
+	line := outcome.summaryLine()
+	if !strings.Contains(line, "determinism=off") {
+		t.Errorf("summary line missing determinism=off: %s", line)
+	}
+	if strings.Contains(line, "determinism=pass") {
+		t.Errorf("summary line must not claim determinism=pass with statehash off: %s", line)
+	}
+	var sb strings.Builder
+	outcome.summarize(&sb)
+	if !strings.Contains(sb.String(), "DETERMINISM: SKIP") {
+		t.Errorf("human report missing DETERMINISM: SKIP:\n%s", sb.String())
+	}
+}
+
 // The machine-readable summary line is stable and carries the key tokens.
 func TestSummaryLine(t *testing.T) {
-	cfg := config{games: 2, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 40}
+	cfg := config{games: 2, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 40, stateHash: true}
 	outcome := runBench(cfg)
 	line := outcome.summaryLine()
 	for _, want := range []string{"bench-summary", "games=2", "seed=42", "avg-tps=", "p50-tps=", "p95-tps=", "total-ticks=", "total-wall-seconds=", "determinism=pass", "digest="} {
@@ -109,7 +137,7 @@ func TestSummaryLine(t *testing.T) {
 // summarize renders to a writer without panicking and ends with the summary
 // line (last non-empty line).
 func TestSummarizeRenders(t *testing.T) {
-	cfg := config{games: 1, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 20}
+	cfg := config{games: 1, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 20, stateHash: true}
 	outcome := runBench(cfg)
 	var sb strings.Builder
 	outcome.summarize(&sb)

@@ -1,7 +1,8 @@
 // bench.go — the Story 9 bench driver: one independent World per game,
 // run in parallel goroutines, driven by the deterministic seeded command
 // stream — game.NewCommandGen (S9-SIM's game/bench.go), a pure function of
-// (seed, tick) — a StateHasher digest per game, and a stats/summary report.
+// (seed, tick) — an optional StateHasher digest per game (-statehash; OFF
+// by default so the bench measures raw sim speed), and a stats/summary report.
 //
 // No renderer, no input, no real-time clock in the simulation path: the
 // sim is driven at full speed, and wall-clock measurement (time.Now around
@@ -48,14 +49,22 @@ func runGame(cfg config) gameResult {
 	w.SetWaveInterval(cfg.waveInterval)
 	w.SetScoreWeight(cfg.scoreWeight)
 	stream := game.NewCommandGen(cfg.seed)
-	sh := game.NewStateHasher(game.Width, game.Height)
+	// The state-hash fold is opt-in (user request 2026-12-17): OFF by default
+	// so the bench measures raw sim speed, matching a non-debug interactive
+	// session. -statehash enables per-tick folding + the DETERMINISM check.
+	var sh *game.StateHasher
+	if cfg.stateHash {
+		sh = game.NewStateHasher(game.Width, game.Height)
+	}
 
 	start := time.Now()
 	ticksStepped := int64(0)
 	gameOver := false
 	for tick := int64(1); tick <= cfg.maxTicks; tick++ {
 		snap := w.Step(stream.Commands(tick))
-		sh.Add(snap.Tick, snap)
+		if sh != nil {
+			sh.Add(snap.Tick, snap)
+		}
 		ticksStepped = tick
 		if snap.GameOver {
 			gameOver = true
@@ -68,8 +77,12 @@ func runGame(cfg config) gameResult {
 	if gameOver {
 		terminated = "game-over"
 	}
+	digest := ""
+	if sh != nil {
+		digest = sh.Hex()
+	}
 	return gameResult{
-		digest:     sh.Hex(),
+		digest:     digest,
 		ticks:      ticksStepped, // number of ticks actually stepped
 		wall:       wall,
 		gameOver:   gameOver,
@@ -211,8 +224,8 @@ func distinctDigests(digests []string) []string {
 // can grep for it (format: "bench-summary key=value ...").
 func (o benchOutcome) summarize(w io.Writer) {
 	cfg := o.cfg
-	fmt.Fprintf(w, "Story 9 bench — %d games (seed %d, wave growth %.4g, wave interval %d, score weight %.4g, max ticks %d)\n",
-		cfg.games, cfg.seed, cfg.waveGrowth, cfg.waveInterval, cfg.scoreWeight, cfg.maxTicks)
+	fmt.Fprintf(w, "Story 9 bench — %d games (seed %d, wave growth %.4g, wave interval %d, score weight %.4g, max ticks %d, statehash %t)\n",
+		cfg.games, cfg.seed, cfg.waveGrowth, cfg.waveInterval, cfg.scoreWeight, cfg.maxTicks, cfg.stateHash)
 	for i, r := range o.results {
 		rate := perGameRate(r)
 		fmt.Fprintf(w, "  game %3d: ticks=%-4d wall=%-10s tps=%-9s terminated=%s digest=%s\n",
@@ -224,8 +237,12 @@ func (o benchOutcome) summarize(w io.Writer) {
 		formatTicksPerSec(o.stats.avg), formatTicksPerSec(o.stats.min), formatTicksPerSec(o.stats.max), formatTicksPerSec(o.stats.p50), formatTicksPerSec(o.stats.p95))
 	fmt.Fprintf(w, "global throughput: %s tps (total ticks / total wall)\n", formatTicksPerSec(float64(o.totalTicks)/o.totalWall.Seconds()))
 
-	fmt.Fprintf(w, "\nDETERMINISM: %s (%d distinct digests across %d games)\n",
-		passFail(o.determinismOk), len(o.distinct), len(o.results))
+	if !o.cfg.stateHash {
+		fmt.Fprintf(w, "\nDETERMINISM: SKIP (statehash off — digests not folded; pass -statehash to enable)\n")
+	} else {
+		fmt.Fprintf(w, "\nDETERMINISM: %s (%d distinct digests across %d games)\n",
+			passFail(o.determinismOk), len(o.distinct), len(o.results))
+	}
 	if !o.determinismOk {
 		shown := 0
 		for _, d := range o.distinct {
@@ -253,8 +270,14 @@ func (o benchOutcome) summaryLine() string {
 		formatTicksPerSec(o.stats.avg), formatTicksPerSec(o.stats.min), formatTicksPerSec(o.stats.max),
 		formatTicksPerSec(o.stats.p50), formatTicksPerSec(o.stats.p95))
 	fmt.Fprintf(&b, " total-ticks=%d total-wall-seconds=%.6f", o.totalTicks, o.totalWall.Seconds())
+	detValue := passFailLower(o.determinismOk)
+	distinctCount := len(o.distinct)
+	if !o.cfg.stateHash {
+		detValue = "off"
+		distinctCount = 0
+	}
 	fmt.Fprintf(&b, " determinism=%s distinct-digests=%d digest=%s\n",
-		passFailLower(o.determinismOk), len(o.distinct), digest)
+		detValue, distinctCount, digest)
 	return b.String()
 }
 

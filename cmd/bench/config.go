@@ -29,6 +29,7 @@ type config struct {
 	waveInterval int64
 	scoreWeight  float64
 	maxTicks     int64
+	stateHash    bool
 }
 
 // parseFlags parses args (without the program name) into a config. out is
@@ -43,6 +44,7 @@ func parseFlags(args []string, out io.Writer) (config, error) {
 	waveGrowth := fs.Float64("wavegrowth", game.WaveGrowth, "wave-size growth base: Wave N spawns 1+floor(value^(N-1)) zombies (default "+fmt.Sprintf("%g", game.WaveGrowth)+")")
 	waveInterval := fs.Int64("waveinterval", game.WaveInterval, "ticks between waves: Wave N lands at tick N*value (default "+fmt.Sprintf("%d", game.WaveInterval)+")")
 	scoreWeight := fs.Float64("scoreweight", game.ScoreWeight, "score-formula scale; <=0 clamps to 0 (default "+fmt.Sprintf("%g", game.ScoreWeight)+")")
+	stateHash := fs.Bool("statehash", false, "fold the sha256 state-hash chain every tick (per-game digest + DETERMINISM check); OFF by default so the bench measures raw sim speed, matching a non-debug session")
 	maxTicks := fs.Int64("max-ticks", defaultMaxTicks, "per-game tick cap: a game ends on the game-over latch or at this cap, whichever comes first (default 2000)")
 	if err := fs.Parse(args); err != nil {
 		return cfg, err
@@ -54,6 +56,7 @@ func parseFlags(args []string, out io.Writer) (config, error) {
 		waveInterval: *waveInterval,
 		scoreWeight:  *scoreWeight,
 		maxTicks:     *maxTicks,
+		stateHash:    *stateHash,
 	}
 	if cfg.games < 1 {
 		return cfg, fmt.Errorf("-games must be >= 1 (got %d)", cfg.games)
