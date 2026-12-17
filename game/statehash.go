@@ -8,11 +8,16 @@
 // Canonical per-tick encoding (all little-endian, fixed width, no strings):
 //
 //	tick(8) cityHP(8) cityMaxHP(8) wave(8) aliveZombies(8) score(8) kills(8)
+//	resources(8)
 //	then entities in snapshot order: id(8) kind(1) x(4) y(4) hp(4)
 //	then the cell layer row-major: kind(1) wallHP(4) isCity(1) per cell.
 //
 // The cell layer is included (user choice: entities + HUD + cell checksum) so
 // any cell desync between a run and an expansion replay changes the digest.
+// Resources joined the chain in Story 7 (lead decision): the economy pool is
+// first-class sim state and replay validation must cover it. MIGRATION NOTE:
+// pre-Story-7 logs recorded end-line hashes under the old 7-field HUD encoding
+// and can no longer be validated by the current code (one-time, documented).
 package game
 
 import (
@@ -33,9 +38,9 @@ type StateHasher struct {
 // NewStateHasher returns a hasher sized for a Width*Height grid.
 func NewStateHasher(width, height int32) *StateHasher {
 	cells := int(width) * int(height)
-	// per tick: 7*8 HUD fields + entities (21 bytes each, generous cap) +
+	// per tick: 8*8 HUD fields + entities (21 bytes each, generous cap) +
 	// cells (6 bytes each).
-	buf := make([]byte, 7*8+21*4096+6*cells)
+	buf := make([]byte, 8*8+21*4096+6*cells)
 	return &StateHasher{h: sha256.New(), buf: buf}
 }
 
@@ -52,6 +57,7 @@ func (s *StateHasher) Add(tick int64, snap contract.WorldSnapshot) {
 	b = appendInt64(b, snap.AliveZombies)
 	b = appendInt64(b, snap.Score)
 	b = appendInt64(b, snap.Kills)
+	b = appendInt64(b, snap.Resources)
 	for _, e := range snap.Entities {
 		b = appendInt64(b, e.ID)
 		b = append(b, byte(e.Kind))
@@ -79,6 +85,7 @@ func (s *StateHasher) Add(tick int64, snap contract.WorldSnapshot) {
 		b = appendInt64(b, snap.AliveZombies)
 		b = appendInt64(b, snap.Score)
 		b = appendInt64(b, snap.Kills)
+		b = appendInt64(b, snap.Resources)
 		for _, e := range snap.Entities {
 			b = appendInt64(b, e.ID)
 			b = append(b, byte(e.Kind))

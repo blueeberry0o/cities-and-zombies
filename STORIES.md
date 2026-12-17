@@ -195,10 +195,10 @@
 **So that** combat has material reward and decisions have cost
 
 **Acceptance criteria:**
-- [ ] Each zombie kill grants resources (auto-collected, no pickup mechanic)
-- [ ] Builds cost resources; insufficient resources = placement rejected
-- [ ] Resource count visible in HUD
-- [ ] Balance: early waves affordable, late waves require kill efficiency
+- [x] Each zombie kill grants resources (auto-collected, no pickup mechanic) — mechanically verified (game/economy_test.go: unit-kill, tower-kill, batch accrual)
+- [x] Builds cost resources; insufficient resources = placement rejected — mechanically verified (spend accounting + rejection table incl. command path)
+- [x] Resource count visible in HUD — client status line `res R` pinned in color + NO_COLOR (client/resources_test.go)
+- [ ] Balance: early waves affordable, late waves require kill efficiency — PENDING-USER playtest (initial constants WallCost=50/TowerCost=150/KillBounty=10 derived from sim numbers; DESIGN.md rows 43-44)
 
 **Dependencies:** Story 6 (builds exist to spend on)
 **Expansion boundary:** no gathering nodes (that's expansion B), no resource types beyond one
@@ -206,10 +206,10 @@
 **Owner:** [SIM] (economy logic) + [CLIENT] (HUD)
 
 ### Tasks
-- [ ] [SIM] Resource pool, kill bounty, spend validation
-- [ ] [SIM] Balance pass: wave difficulty vs. resource income (playtest-tuned)
-- [ ] [CLIENT] Resource HUD
-- [ ] [OVERVIEW] Playtest: "do I feel the economy pressure?"
+- [x] [SIM] Resource pool, kill bounty, spend validation — merged to main (s7/sim: economy wiring, KillBounty=10 game-local, silent no-op rejection, demolish-no-refund)
+- [x] [SIM] Balance pass: wave difficulty vs. resource income — initial derivation done (DESIGN rows 43-44); playtest tuning PENDING-USER
+- [x] [CLIENT] Resource HUD — res segment + build-cost hint suffix + INSUFFICIENT pre-warn (s7/client, reads contract constants live)
+- [ ] [OVERVIEW] Playtest: "do I feel the economy pressure?" — PENDING-USER (user away; not blocking)
 
 ---
 
