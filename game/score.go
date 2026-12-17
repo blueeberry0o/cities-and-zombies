@@ -58,6 +58,8 @@
 // score_test.go pins the baseline.
 package game
 
+import "math"
+
 // ScorePerWave is the score granted per wave survived (dominant
 // survival signal; see derivation above).
 const ScorePerWave int64 = 100
@@ -72,26 +74,40 @@ const ScorePerKill int64 = 10
 const ScoreAliveBonus int64 = 250
 
 // ScoreWeight is the DEFAULT score-formula scale (per-World override:
-// SetScoreWeight, mirroring SetWaveGrowth). <= 0 clamps to 0, so the
-// score never goes negative and a (degenerate) 0 disables it.
+// SetScoreWeight, mirroring SetWaveGrowth). Non-finite (NaN/±Inf) and
+// <= 0 values clamp to 0, so the score never goes negative and a
+// (degenerate) 0 disables it.
 const ScoreWeight = 1.0
 
 // SetScoreWeight overrides this World's score-formula scale (user
 // request 2026-12-16 parity with SetWaveGrowth: one tunable constant per
-// curve). Values <= 0 clamp to 0.
+// curve). Non-finite (NaN/±Inf) and <= 0 values clamp to 0 (lead ruling,
+// Story 10 S10-SIM-001: the "score never goes negative" invariant must
+// hold for ANY input — the bare `f <= 0` guard cannot see NaN, and
+// SetScoreWeight(NaN) published MinInt64 via the int64(NaN) conversion).
 func (w *World) SetScoreWeight(f float64) {
-	if f <= 0 {
+	if f <= 0 || math.IsNaN(f) || math.IsInf(f, 0) {
 		f = 0
 	}
 	w.scoreWeight = f
 }
 
 // score computes the Story 8 score from this World's state. It is pure —
-// same state in, same score out.
+// same state in, same score out. The float→int64 conversion is
+// SATURATING (lead ruling, Story 10 S10-SIM-001): the published score is
+// always in [0, MaxInt64] — a huge finite weight (e.g. 1e300) saturates
+// to MaxInt64 instead of wrapping negative through the int64 conversion.
 func (w *World) score() int64 {
 	alive := int64(0)
 	if w.cityHP > 0 {
 		alive = 1
 	}
-	return int64(w.scoreWeight * float64(ScorePerWave*w.waves.wave+ScorePerKill*w.kills+ScoreAliveBonus*alive))
+	f := w.scoreWeight * float64(ScorePerWave*w.waves.wave+ScorePerKill*w.kills+ScoreAliveBonus*alive)
+	if math.IsNaN(f) || f <= 0 {
+		return 0
+	}
+	if f >= float64(math.MaxInt64) {
+		return math.MaxInt64
+	}
+	return int64(f)
 }

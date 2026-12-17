@@ -210,6 +210,22 @@ func cellGlyph(c contract.CellState) byte {
 	return ' '
 }
 
+// monoGlyph returns the no-color glyph for one cell as the NON-CURSOR path
+// would draw it: 'U' for the digit-selected unit cell, the stack-depth digit
+// alphabet for zombie cells, else the cell's base shape. The cursor overlay
+// uses the SAME selection so "the cursor inverts the cell's own content" is
+// literally true in every cell class (lead ruling, Story 10 S10-CLI-003).
+func monoGlyph(c contract.CellState, selected bool, depth int) byte {
+	switch {
+	case selected:
+		return 'U'
+	case c.Kind == contract.KindZombie:
+		return zombieStackGlyph(depth)
+	default:
+		return cellGlyph(c)
+	}
+}
+
 // zombieStackGlyph maps a zombie stack depth (number of zombie entities
 // on one cell) to its no-color glyph: the DECIMAL DIGIT of the depth
 // ('1'..'9'), clamped at the occupancy cap (maxStack=9). Digits read
@@ -288,7 +304,7 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 					b.WriteString(cellColor(cell))
 					b.WriteByte(' ')
 				} else {
-					b.WriteByte(cellGlyph(cell))
+					b.WriteByte(monoGlyph(cell, selMatch, zDepth[int(y+origY)*int(snapshot.Width)+int(x+origX)]))
 				}
 				b.WriteString("\x1b[0m")
 				// The overlay's trailing reset leaves no active color: record
@@ -310,14 +326,7 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 				b.WriteByte(' ')
 			} else {
 				// No-color mode: shape carries the information.
-				switch {
-				case selMatch:
-					b.WriteByte('U') // selected unit: distinct shape
-				case cell.Kind == contract.KindZombie:
-					b.WriteByte(zombieStackGlyph(zDepth[int(y+origY)*int(snapshot.Width)+int(x+origX)]))
-				default:
-					b.WriteByte(cellGlyph(cell))
-				}
+				b.WriteByte(monoGlyph(cell, selMatch, zDepth[int(y+origY)*int(snapshot.Width)+int(x+origX)]))
 			}
 		}
 		if y < h-1 {

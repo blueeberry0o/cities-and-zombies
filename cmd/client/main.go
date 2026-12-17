@@ -45,6 +45,14 @@ import (
 const (
 	frameInterval = 100 * time.Millisecond // 10 fps, matching the sim's 10 tps
 	defaultSeed   = 42
+	// Flag defaults are package-level constants (Story 10, lead-approved
+	// S10-CLI-001) so tests can pin them without executing main(): the
+	// values are identical to the pre-extraction literals/constants.
+	defaultTxlogPath    = "cnz-tx.log"
+	defaultDebug        = false
+	defaultWaveGrowth   = game.WaveGrowth
+	defaultWaveInterval = game.WaveInterval
+	defaultScoreWeight  = game.ScoreWeight
 	// runHistoryMax is the number of recent run scores the session keeps
 	// (Story 8): the player can see their last 10 scores on the game-over
 	// screen.
@@ -53,11 +61,11 @@ const (
 
 func main() {
 	seed := int64(defaultSeed)
-	txlogPath := flag.String("txlog", "cnz-tx.log", "transaction log base name (written only with -debug; base is auto-prefixed YYYYMMDD-hhmmss- per run; 'off' disables)")
-	debugFlag := flag.Bool("debug", false, "debug mode: write the transaction log and draw the verification line; decided once at startup, zero per-tick cost when off")
-	waveGrowthFlag := flag.Float64("wavegrowth", game.WaveGrowth, "wave-size growth base: Wave N spawns 1+floor(value^(N-1)) zombies, exponential in N (default 1.2)")
-	waveIntervalFlag := flag.Int64("waveinterval", game.WaveInterval, "ticks between waves: Wave N lands at tick N*value (default 100)")
-	scoreWeightFlag := flag.Float64("scoreweight", game.ScoreWeight, "score-formula scale: Score = floor(value * (ScorePerWave*waves + ScorePerKill*kills + ScoreAliveBonus*cities-alive)); <=0 clamps to 0 (default 1.0)")
+	txlogPath := flag.String("txlog", defaultTxlogPath, "transaction log base name (written only with -debug; base is auto-prefixed YYYYMMDD-hhmmss- per run; 'off' disables)")
+	debugFlag := flag.Bool("debug", defaultDebug, "debug mode: write the transaction log and draw the verification line; decided once at startup, zero per-tick cost when off")
+	waveGrowthFlag := flag.Float64("wavegrowth", defaultWaveGrowth, "wave-size growth base: Wave N spawns 1+floor(value^(N-1)) zombies, exponential in N (default 1.2)")
+	waveIntervalFlag := flag.Int64("waveinterval", defaultWaveInterval, "ticks between waves: Wave N lands at tick N*value (default 100)")
+	scoreWeightFlag := flag.Float64("scoreweight", defaultScoreWeight, "score-formula scale: Score = floor(value * (ScorePerWave*waves + ScorePerKill*kills + ScoreAliveBonus*cities-alive)); <=0 clamps to 0 (default 1.0)")
 	flag.Parse()
 	if len(os.Args) > 1 {
 		if s, err := strconv.ParseInt(os.Args[1], 10, 64); err == nil {
