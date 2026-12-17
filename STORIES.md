@@ -282,6 +282,32 @@
 
 ---
 
+## Story 11: ML training pipeline — self-play RL for AI player
+
+**As a** developer/researcher  
+**I want** to train a policy network to play Cities and Zombies via self-play RL  
+**So that** the AI learns optimal strategy from outcome reward alone, not hand-written rules
+
+**Acceptance criteria:**
+- [ ] Observation encoder: multi-channel plane encoding (zombie/unit/wall/tower/city-HP channels + scalars) — fixed-shape tensors, batch dim = env count; encoded in Go (row 71), schema versioned
+- [ ] Action decoder: contract command set (move-to, build wall/tower, demolish, skip) + per-cell targeting plane — policy outputs categorical over commands + spatial probability plane; action masking in trainer (row 73)
+- [ ] Episode loop: HEADLESS (no renderer, no real-time clock), N=1000 ticks horizon, policy acts every K=5 GAME ticks, deterministic given (seed, params) — decision rate is throughput-bound, not real-time (row 68)
+- [ ] Freeze backpressure: freeze command halts the farm when the trainer buffer is full — lossless by construction (sim is pure and tick-driven: frozen = no game time elapses, nothing is lost) (row 68)
+- [ ] Policy boundary: v1 stdio/JSON-lines (farm ↔ trainer process), transport-agnostic message format (observation in, action out, episode terminates with outcome); farm and trainer colocated on Blackwell box (row 67)
+- [ ] Environment farm: cmd/farm generalized from cmd/bench — worker pool of (seed, params) worlds, batched observations (batch=64 initial), synchronous loop (farm generates batch → GPU trains → farm gets new policy → repeat)
+- [ ] PPO trainer: fp32 training, ~20M-param medium CNN, standard PPO implementation (policy gradient, learns stochastic policy, optimizes advantage); terminal-only reward (row 70)
+- [ ] Curriculum: PARAM-based via existing per-World knobs (-wavegrowth, -waveinterval, unit counts); grid stays fixed 200×150 (row 69) — Width/Height are compile-time constants, so true small-grid is deferred expansion material
+- [ ] Export format: observation/action tensors exportable (npz/safetensors/arrow) for archival and schema versioning only — farm and trainer are colocated on the Blackwell box (row 67), so cross-machine transfer is not a v1 requirement
+- [ ] Quantization path: fp32 train → validate convergence → quantize to NVFP4 → deploy for full-size episodes (rows 65-66)
+- [ ] Divergence artifact: command sequence + state snapshots at decision points (row 76) — richer than txlog hash chain, cheaper than full transaction trace; snapshots are fixed-shape plane tensors (same schema as observations)
+
+**Dependencies:** Stories 0-10 (all complete at tag v0.9.0)  
+**Expansion boundary:** no multiplayer, no leaderboards, no persistent score history, no eval protocol (row 72) — score is per-episode only; no MCTS (PPO first, MCTS as upgrade path); no DQN (deferred as comparison baseline); action masking is trainer-side, sim stays silent no-op (row 73); txlog hash and -statehash OFF by default for training throughput (rows 74-75, 77)
+
+**Owner:** [ML] (observation encoder, action decoder, episode loop, farm) + [TRAINER] (PPO integration, quantization) — or single [ML] owner if one person wears both hats
+
+---
+
 ## Dependency graph
 
 ```
@@ -295,6 +321,7 @@ Story 0 (contract)
                                       └─► Story 7 (economy)
                                             └─► Story 8 (score + endless) ← SWEET SPOT MILESTONE
   Story 9 (bench) depends on 2–4, runs in parallel with 5–8
+Story 11 (ML training) depends on 0–10 (all complete at v0.9.0)
 ```
 
 ## Expansion list (NOT in v1, queued)
@@ -308,6 +335,6 @@ Story 0 (contract)
 - Save/load
 - Multiplayer
 - AI player strategy (bench uses simple commands)
-- ML training pipeline: self-play RL policy learning (v1: single episode behind a policy boundary with the model outside the app; v2: in-process environment farm). Goal = max score, learned from outcome reward, not hand-written rules. Expansion material, discussed 2026-12-17; see DESIGN.md decisions 52-55.
+- ML training pipeline: self-play RL policy learning — now Story 11 (see above). DESIGN.md decisions 52-77 logged.
 - Leaderboards / persistent score history
 - Terminal zoom/scale/minimap view (make borders + zombie waves visible on small terminals; Story 2 decision #12)
