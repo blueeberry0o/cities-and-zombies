@@ -44,15 +44,20 @@ type TerminalSize struct {
 // mode's neutral fallback for unknown kinds).
 // Frame structure (hide cursor, clear, draw, reset) is identical in both
 // modes. After the grid, every frame carries a plain-text STATUS LINE
-// ("tick %d | wave %d | alive %d | city H/M | score S") so wave pressure
-// and city health are visible even when zombies spawn off-screen on the
-// grid borders (Story 2) or chew the city (Story 4). The status line is
-// deliberately UNCOLORED in both modes: the frame's trailing reset makes it
-// plain in color mode and stays free of SGR in no-color mode, and it is
-// extra output below the grid, never part of it (1 cell = 1 char holds for
-// the grid). When MoveMode is on, a short hint ("move-to: arrows/WASD move
-// | enter send | esc cancel") trails the status line — also plain text,
-// also extra output, never part of the grid.
+// ("tick %d | wave %d | alive %d | city H/M | res R | score S") so wave
+// pressure, city health and the kill-bounty resource pool (Story 7) are
+// visible even when zombies spawn off-screen on the grid borders (Story 2)
+// or chew the city (Story 4). The status line is deliberately UNCOLORED in
+// both modes: the frame's trailing reset makes it plain in color mode and
+// stays free of SGR in no-color mode, and it is extra output below the
+// grid, never part of it (1 cell = 1 char holds for the grid). A short
+// hint ("keys: ...") trails the status line — also plain text, also extra
+// output, never part of the grid. In a Story 6 build mode the hint carries
+// the mode suffix, and in a Story 7 build mode (when BuildCosts carries the
+// mode's cost) the suffix also carries the pending-placement cost; when the
+// snapshot's resources are below that cost, the hint carries an
+// INSUFFICIENT warning. Both suffixes are plain text, identical in both
+// modes.
 //
 // Move-to cursor (Story 5): Cursor is the client-side cursor position in
 // GRID coordinates (it lives in the client package only — the simulation
@@ -108,6 +113,15 @@ type ANSI struct {
 	// mode. Plain text, one line, like the rest of the hint. cmd/client
 	// mirrors InputState.BuildMode() each frame.
 	BuildMode BuildMode
+	// BuildCosts maps a build mode to the cost of the pending placement
+	// (the Story 7 economy's build constants, as plain data — the client
+	// package deliberately does not import game/; cmd/client injects the
+	// values). A mode with no entry shows no cost suffix (unknown cost).
+	// Demolish mode never carries a cost: removal is not a paid build.
+	// Render reads snapshot.Resources to pre-warn when the pool cannot
+	// cover the cost — the client warns, the simulation stays
+	// authoritative on whether the placement is accepted.
+	BuildCosts map[BuildMode]int64
 	// buf is the per-frame scratch buffer; frames are composed in it and
 	// written to w in a single Write (one syscall per frame, DESIGN.md §4).
 	buf bytes.Buffer
@@ -201,8 +215,8 @@ func zombieStackGlyph(depth int) byte {
 
 // Render writes one full frame: hide cursor, home + clear, draw every
 // visible cell, draw the plain-text status line (tick | wave | alive | city
-// HP | score) — plus the GAME OVER banner when the snapshot says the game
-// is over — then reset color and show the cursor. Visible cells are the intersection of the
+// HP | res | score) — plus the GAME OVER banner when the snapshot says the
+// game is over — then reset color and show the cursor. Visible cells are the intersection of the
 // snapshot grid and the renderer's Size; the status line sits BELOW the
 // grid as extra output and is not a grid row.
 func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
@@ -304,20 +318,31 @@ func (a *ANSI) Render(snapshot contract.WorldSnapshot) error {
 	// and never counts as a cell; the grid's last row has no trailing
 	// newline, so add one here.
 	b.WriteString("\n")
-	fmt.Fprintf(b, "tick %d | wave %d | alive %d | city %d/%d | score %d",
+	fmt.Fprintf(b, "tick %d | wave %d | alive %d | city %d/%d | res %d | score %d",
 		snapshot.Tick, snapshot.Wave, snapshot.AliveZombies,
-		snapshot.CityHP, snapshot.CityMaxHP, snapshot.Score)
+		snapshot.CityHP, snapshot.CityMaxHP, snapshot.Resources, snapshot.Score)
 	// Keymap hint (user-directed key flow): plain text, extra output below
 	// the grid — never part of it. Always shown: the key map never changes.
 	// In a Story 6 build mode the hint carries the mode suffix (e.g.
 	// " [build:wall]") so the placement mode is visible in one line; in
-	// demolish mode it carries " [demolish]".
+	// demolish mode it carries " [demolish]". In a Story 7 build mode the
+	// suffix also carries the pending-placement cost when BuildCosts
+	// carries the mode's value, and an INSUFFICIENT warning when the
+	// snapshot's resource pool cannot cover it (the client warns; the
+	// simulation stays authoritative on whether the placement is accepted).
 	b.WriteString("\nkeys: 0-4 select | WASD/arrows target | Enter send | Esc clear | b/t build | x demolish")
 	if mode := a.BuildMode.String(); mode != "" {
 		if a.BuildMode == BuildDemolish {
 			b.WriteString(" [demolish]")
 		} else {
-			b.WriteString(" [build:" + mode + "]")
+			if cost, ok := a.BuildCosts[a.BuildMode]; ok {
+				fmt.Fprintf(b, " [build:%s cost=%d]", mode, cost)
+				if snapshot.Resources < cost {
+					fmt.Fprintf(b, " INSUFFICIENT (have %d)", snapshot.Resources)
+				}
+			} else {
+				b.WriteString(" [build:" + mode + "]")
+			}
 		}
 	}
 	if a.Debug {

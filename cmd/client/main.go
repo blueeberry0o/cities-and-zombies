@@ -90,6 +90,12 @@ func main() {
 	r := client.NewANSI(os.Stdout)
 	r.Size = client.ProbeTerminalSize(os.Stdout) // zero on non-TTY: draw full grid
 	r.Debug = *debugFlag                         // verification line: decided once at startup
+	// Story 7 (kill-bounty economy): the build-cost map (wall/tower
+	// costs) is NOT wired yet — the cost constants live in game/ (owned by
+	// the sim half) and must cross the seam per the lead's ruling
+	// (REQUEST-ID S7-CLI-001). Until then the renderer shows no cost
+	// suffix (unknown cost = unchanged Story 6 hint). Once ruled, inject
+	// the constants here (client package stays game-free).
 
 	w := game.NewGame(seed)
 	w.SetWaveGrowth(*waveGrowthFlag)
