@@ -244,10 +244,10 @@
 **So that** I can verify performance and simulate many games quickly
 
 **Acceptance criteria:**
-- [ ] `go run ./cmd/bench -games 100 -seed 42` runs 100 games, reports avg ticks/sec
-- [ ] Deterministic: same seed + same commands = identical final state
-- [ ] No renderer, no input, no real-time clock — pure simulation
-- [ ] Benchmark catches regressions: if ticks/sec drops >10%, CI fails (when CI exists)
+- [x] `go run ./cmd/bench -games 100 -seed 42` runs 100 games headlessly and reports average ticks/sec — cmd/bench (S9-CLI run verified: 100 games, exit 0; lead re-run in progress at merge time)
+- [x] Deterministic: same seed + same commands = identical final state — game/determinism_test.go + cmd/bench digest checks (identical across in-process games AND separate invocations; diverges across seeds)
+- [x] No renderer, no input, no real-time clock — pure simulation — TestDeterminismSourceScan statically enforces (no maps/clocks/goroutines/fmt in tick path)
+- [ ] Benchmarks catch regressions: if ticks/sec drops >10%, CI fails (when CI exists) — machine-readable bench-summary line ready for a future CI check; no CI yet (PENDING)
 
 **Dependencies:** Stories 2–4 (sim must exist to bench)
 **Expansion boundary:** no AI player strategy yet — bench uses random/simple commands; AI player is expansion material
@@ -255,9 +255,9 @@
 **Owner:** [CLIENT] (harness) + [SIM] (determinism guarantees)
 
 ### Tasks
-- [ ] [SIM] Determinism audit: no map iteration, no time-of-day, ordered entity processing
-- [ ] [CLIENT] Bench command (parallel games, seed control, ticks/sec report)
-- [ ] [OVERVIEW] Verify: 100 games, same seed, identical results
+- [x] [SIM] Determinism audit: no map iteration, no time-of-day, ordered entity processing — clean (S9-SIM, s9/sim 9ebfda5): no maps/clocks/goroutines in tick path, per-World RNG, ordered processing verified; game/bench.go CommandGen export
+- [x] [CLIENT] Bench command (parallel games, seed control, ticks/sec report) — cmd/bench (S9-CLI, s9/client 5ff7e9f+81cee28): -games/-seed/-wavegrowth/-waveinterval/-scoreweight/-max-ticks, avg/min/max/p50/p95 tps, DETERMINISM PASS/FAIL + exit codes
+- [ ] [OVERVIEW] Verify: 100 games, same seed, identical results — PENDING-USER (user tests against tag v0.9.0)
 
 ---
 
