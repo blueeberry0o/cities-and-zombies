@@ -562,3 +562,79 @@ func TestUnitTargetsSpreadSameField(t *testing.T) {
 		t.Fatalf("zombies alive after 1 tick = %d, want 0 (one kill per shooter per tick)", len(w.zombieHP))
 	}
 }
+
+// TestSetNumUnits covers the per-World starting-army knob (curriculum,
+// DESIGN row 69; request CNZ-TRAINER-001 APPROVED 2026-12-17): default,
+// grow, shrink, negative clamp, index-order preservation, and cell-layer
+// stamp consistency.
+func TestSetNumUnits(t *testing.T) {
+	w := NewGame(7)
+	if got := len(w.unitPos); got != InitialUnits {
+		t.Errorf("default army = %d units, want %d", got, InitialUnits)
+	}
+	// Grow: units land on distinct free ring cells.
+	w.SetNumUnits(6)
+	if got := len(w.unitPos); got != 6 {
+		t.Fatalf("after SetNumUnits(6): %d units, want 6", got)
+	}
+	occ := 0
+	for _, v := range w.unitOcc {
+		if v > 0 {
+			occ++
+		}
+	}
+	if occ != 6 {
+		t.Errorf("unit-occupied cells = %d, want 6", occ)
+	}
+	// Shrink sheds from the tail; survivors keep index order.
+	w.SetNumUnits(2)
+	if got := len(w.unitPos); got != 2 {
+		t.Fatalf("after SetNumUnits(2): %d units, want 2", got)
+	}
+	occ = 0
+	for _, v := range w.unitOcc {
+		if v > 0 {
+			occ++
+		}
+	}
+	if occ != 2 {
+		t.Errorf("unit-occupied cells after shrink = %d, want 2", occ)
+	}
+	// Negative clamps to 0 (finite army; no respawn).
+	w.SetNumUnits(-3)
+	if got := len(w.unitPos); got != 0 {
+		t.Errorf("after SetNumUnits(-3): %d units, want 0", got)
+	}
+	// Regrow works (ring walk finds free cells again).
+	w.SetNumUnits(4)
+	if got := len(w.unitPos); got != 4 {
+		t.Errorf("after regrow SetNumUnits(4): %d units, want 4", got)
+	}
+	// Snapshot entity layer agrees with the state layer.
+	snap := w.Step(nil)
+	if got := len(unitEntities(snap)); got != 4 {
+		t.Errorf("snapshot unit entities = %d, want 4", got)
+	}
+}
+
+// TestSetNumUnitsDeterminism: same seed + same knob sequence = identical
+// episode digest (the curriculum path via EpisodeParams.Configure), and a
+// different army size changes the trajectory (the knob is not ignored).
+func TestSetNumUnitsDeterminism(t *testing.T) {
+	skip := func(Observation) Action { return SkipAction() }
+	mk := func(n int) string {
+		return RunEpisode(EpisodeParams{
+			Seed:         11,
+			HorizonTicks: 300,
+			ActInterval:  5,
+			Configure:    func(w *World) { w.SetNumUnits(n) },
+		}, skip).Digest
+	}
+	a, b := mk(6), mk(6)
+	if a != b {
+		t.Errorf("digest mismatch for identical knob sequence: %s vs %s", a, b)
+	}
+	if a == mk(0) {
+		t.Errorf("SetNumUnits(0) produced the same digest as SetNumUnits(6); knob ignored?")
+	}
+}

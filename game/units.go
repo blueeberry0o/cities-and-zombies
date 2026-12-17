@@ -72,54 +72,96 @@ const (
 	UnitHP int32 = 200
 )
 
-// placeInitialUnits places the finite starting army at deterministic
-// positions adjacent to the city (the besieger ring: Chebyshev distance 1
-// from a city cell). Order: the four edge midpoints of the ring first
-// (north, east, south, west — the InitialUnits = 4 default), then the
-// remaining ring cells clockwise from due north. A position is used only
-// when the cell is empty ground, so a future wall story cannot corrupt
-// placement. Index order of the units slice IS the deterministic
-// processing order (acceptance criterion 5).
-func (w *World) placeInitialUnits() {
+// walkRing walks the besieger ring (Chebyshev distance 1 from a city
+// cell: north edge, then east, south, west — clockwise from due north),
+// calling emit for each ring cell. emit returning true stops the walk.
+func (w *World) walkRing(emit func(x, y int) bool) {
 	x0 := Width/2 - cityW/2
 	y0 := Height/2 - cityH/2
 	x1 := x0 + cityW - 1
 	y1 := y0 + cityH - 1
-	ring := func(emit func(x, y int) bool) {
-		// North edge, then east, south, west — clockwise from due north.
-		for x := x0; x <= x1; x++ {
-			if emit(x, y0-1) {
-				return
-			}
-		}
-		for y := y0; y <= y1; y++ {
-			if emit(x1+1, y) {
-				return
-			}
-		}
-		for x := x1; x >= x0; x-- {
-			if emit(x, y1+1) {
-				return
-			}
-		}
-		for y := y1; y >= y0; y-- {
-			if emit(x0-1, y) {
-				return
-			}
+	// North edge, then east, south, west — clockwise from due north.
+	for x := x0; x <= x1; x++ {
+		if emit(x, y0-1) {
+			return
 		}
 	}
-	placed := 0
-	ring(func(x, y int) bool {
-		if placed >= InitialUnits {
+	for y := y0; y <= y1; y++ {
+		if emit(x1+1, y) {
+			return
+		}
+	}
+	for x := x1; x >= x0; x-- {
+		if emit(x, y1+1) {
+			return
+		}
+	}
+	for y := y1; y >= y0; y-- {
+		if emit(x0-1, y) {
+			return
+		}
+	}
+}
+
+// placeNextRingUnit places ONE unit at the first free ring cell in the
+// fixed ring order. Returns false when the ring is exhausted (every ring
+// cell occupied or non-ground) — a deterministic cap on army growth.
+func (w *World) placeNextRingUnit() bool {
+	placed := false
+	w.walkRing(func(x, y int) bool {
+		if placed {
 			return true
 		}
 		if !w.unitSpotFree(x, y) {
 			return false
 		}
 		w.addUnit(x, y)
-		placed++
-		return false
+		placed = true
+		return true
 	})
+	return placed
+}
+
+// placeInitialUnits places the finite starting army (w.numUnits, default
+// InitialUnits) at deterministic positions adjacent to the city (the
+// besieger ring: Chebyshev distance 1 from a city cell). Order: the four
+// edge midpoints of the ring first (north, east, south, west — the
+// InitialUnits = 4 default), then the remaining ring cells clockwise from
+// due north. A position is used only when the cell is empty ground, so a
+// future wall story cannot corrupt placement. Index order of the units
+// slice IS the deterministic processing order (acceptance criterion 5).
+func (w *World) placeInitialUnits() {
+	for i := 0; i < w.numUnits; i++ {
+		if !w.placeNextRingUnit() {
+			break
+		}
+	}
+}
+
+// SetNumUnits overrides this World's starting-army size (curriculum knob,
+// DESIGN row 69; request CNZ-TRAINER-001 APPROVED 2026-12-17 — mirrors
+// the SetWaveGrowth/SetWaveInterval per-World knob pattern). Values < 0
+// clamp to 0 (a zero starting army is a legitimate hard-curriculum
+// setting). Resizing is deterministic given the call sequence: shrink
+// sheds units from the TAIL of the index-ordered army (killUnit cleanup,
+// index order of survivors preserved); grow places additional units at
+// the next free ring cells in the fixed ring order, stopping when the
+// ring is exhausted (deterministic cap, silent no-op discipline). The
+// training path applies it per episode via EpisodeParams.Configure; the
+// interactive -numunits client flag is DEFERRED (not needed for v1).
+func (w *World) SetNumUnits(n int) {
+	if n < 0 {
+		n = 0
+	}
+	w.numUnits = n
+	for len(w.unitPos) > n {
+		w.killUnit(len(w.unitPos) - 1)
+	}
+	for len(w.unitPos) < n {
+		if !w.placeNextRingUnit() {
+			break
+		}
+	}
 }
 
 // unitSpotFree reports whether (x, y) is empty ground a unit may stand on.

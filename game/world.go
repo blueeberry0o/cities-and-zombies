@@ -110,9 +110,14 @@ const (
 // pre-allocated slices; nothing in this package may hold I/O resources.
 type World struct {
 	// waveGrowth is the per-World wave-size growth factor (user request
-	// 2026-12-16: float argument; default WaveGrowth = 2.0; override via
-	// SetWaveGrowth).
+	// 2026-12-16: float argument; default WaveGrowth = 1.2 for the current
+	// EXPONENTIAL formula — waves.go; the 2.0 in DESIGN row 13 belonged to
+	// the superseded linear formula; override via SetWaveGrowth).
 	waveGrowth float64
+	// numUnits is the per-World starting-army size (Story 5 finite army;
+	// default InitialUnits = 4; override via SetNumUnits — curriculum
+	// knob, DESIGN row 69, request CNZ-TRAINER-001 APPROVED 2026-12-17).
+	numUnits int
 	// waveInterval is the per-World tick interval between waves (user request
 	// 2026-12-16: a startup argument, default WaveInterval = 100; override
 	// via SetWaveInterval).
@@ -213,6 +218,7 @@ func NewGame(seed int64) *World {
 			make([]contract.CellState, Width*Height),
 		},
 		waveGrowth:   WaveGrowth,
+		numUnits:     InitialUnits,
 		waveInterval: WaveInterval,
 		scoreWeight:  ScoreWeight,
 		entBufs: [2][]contract.EntityView{
