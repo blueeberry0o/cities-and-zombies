@@ -120,7 +120,7 @@ Each wave fits comfortably in 128k. Cross-wave dependencies are explicit (shapes
 
 
 - Wave 5 integration T18-T26 (all owners) — paused.
-- FARM: actions-envelope parser conformance to protocol §3b (flat env_id/target_x/target_y, no batch_seq) — farm<->trainer non-skip actions non-functional until fixed (FARM escalation, ruled: trainer shape canonical, DESIGN row 80).
-- FARM: control-plane diagnostics must go to stderr, not stdout (FARM minor observation).
+- [DONE 9da3dd6, merged 6925a7c] FARM: actions-envelope parser conforms to §3b flat trainer envelope; cross-language round-trip + determinism tests in cmd/farm/xlang_test.go (856cb5b).
+- [DONE 9da3dd6] FARM: control-plane diagnostics now go to stderr; stdout is strictly JSON-lines.
 - T16 curriculum delivery mechanism (control-plane "params" message; ml/curriculum.py API is STABLE for it).
 - T17 eval protocol (deferred expansion material, row 72).
