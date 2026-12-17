@@ -24,7 +24,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	stdio "io"
 
 	"citiesandzombies/contract"
 	"citiesandzombies/game"
@@ -38,7 +40,8 @@ import (
 // blocks for the next control-plane message; ok=false means the trainer closed
 // stdin (clean shutdown). PeekMessage is non-blocking: (nil, false, nil) when
 // no message is buffered; otherwise the buffered message is consumed and
-// (msg, true, nil) is returned.
+// (msg, true, nil) is returned. (nil, false, io.EOF) means the trainer
+// channel closed.
 type farmIO interface {
 	Emit(msg any) error
 	WaitMessage() (any, bool)
@@ -388,6 +391,11 @@ epoch:
 				f.stepCatchUp(io)
 				m, has, err := io.PeekMessage()
 				if err != nil {
+					if errors.Is(err, stdio.EOF) {
+						// Trainer channel closed: shut down cleanly.
+						f.emitShutdown(io, "stdin EOF")
+						return nil
+					}
 					return err
 				}
 				if has {

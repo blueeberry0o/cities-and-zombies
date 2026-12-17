@@ -2,6 +2,7 @@
 package main
 
 import (
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -41,7 +42,10 @@ func (c *captureIO) WaitMessage() (any, bool) {
 
 func (c *captureIO) PeekMessage() (any, bool, error) {
 	select {
-	case msg := <-c.msgs:
+	case msg, ok := <-c.msgs:
+		if !ok {
+			return nil, false, io.EOF
+		}
 		return msg, true, nil
 	default:
 		return nil, false, nil

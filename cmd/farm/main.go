@@ -43,7 +43,10 @@ func (s *stdioIO) WaitMessage() (any, bool) {
 
 func (s *stdioIO) PeekMessage() (any, bool, error) {
 	select {
-	case msg := <-s.msgs:
+	case msg, ok := <-s.msgs:
+		if !ok {
+			return nil, false, io.EOF
+		}
 		return msg, true, nil
 	default:
 		return nil, false, nil
