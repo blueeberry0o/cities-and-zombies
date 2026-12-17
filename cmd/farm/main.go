@@ -56,8 +56,10 @@ func (s *stdioIO) PeekMessage() (any, bool, error) {
 // readControlPlane is the sole producer on the farm's input channel: it
 // parses one JSON line per message and never blocks the scheduler beyond the
 // channel buffer (the reader is idle-cheap and the channel is buffered).
-// Its goroutine's only droppable work is logging malformed lines to stderr.
-func readControlPlane(in io.Reader, out chan<- any, stderr io.Writer) {
+// A malformed line is a HARD error (never silent, never a stall): it is
+// logged to stderr, delivered on the fatal channel, and the input channel
+// closes — the scheduler then drains to a clean exit and main exits 1.
+func readControlPlane(in io.Reader, out chan<- any, stderr io.Writer, fatal chan<- error) {
 	defer close(out)
 	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
@@ -68,13 +70,21 @@ func readControlPlane(in io.Reader, out chan<- any, stderr io.Writer) {
 		}
 		msg, err := parseControlMessage(line)
 		if err != nil {
-			fmt.Fprintf(stderr, "farm: ignoring control line: %v\n", err)
-			continue
+			fmt.Fprintf(stderr, "farm: control line rejected: %v\n", err)
+			select {
+			case fatal <- err:
+			default:
+			}
+			return
 		}
 		out <- msg
 	}
 	if err := scanner.Err(); err != nil {
 		fmt.Fprintf(stderr, "farm: control-plane read error: %v\n", err)
+		select {
+		case fatal <- err:
+		default:
+		}
 	}
 }
 
@@ -103,12 +113,21 @@ func main() {
 	defer ring.close()
 
 	msgs := make(chan any, 128)
-	go readControlPlane(os.Stdin, msgs, os.Stderr)
+	fatal := make(chan error, 1)
+	go readControlPlane(os.Stdin, msgs, os.Stderr, fatal)
 
 	farm := newFarm(cfg, ring)
 	io := &stdioIO{out: bufio.NewWriter(os.Stdout), msgs: msgs, stderr: os.Stderr}
 	if err := farm.run(io); err != nil {
 		fmt.Fprintln(os.Stderr, "farm:", err)
 		os.Exit(1)
+	}
+	// A malformed control line is a hard error even when the scheduler
+	// itself exited cleanly (EOF after the rejected line).
+	select {
+	case ferr := <-fatal:
+		fmt.Fprintln(os.Stderr, "farm:", ferr)
+		os.Exit(1)
+	default:
 	}
 }

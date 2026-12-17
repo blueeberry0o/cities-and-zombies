@@ -9,7 +9,8 @@
 //     at a time (nil commands, no decisions) until every active env sits at a
 //     decision point (next tick is a multiple of actInterval);
 //   - at each decision point, one obs_batch_ready is emitted (the trainer reads
-//     the ring slots and replies with one actions message, index-aligned);
+//     the ring slots and replies with one actions message — §3b FLAT shape,
+//     self-describing per-action env_id, routed by env id, never by position);
 //   - actions apply as one decision-tick per env; episodes that end (lost or
 //     horizon) emit episode_end;
 //   - dead slots are refilled lazily at the top of the loop with fresh episodes
@@ -27,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	stdio "io"
+	"os"
 
 	"citiesandzombies/contract"
 	"citiesandzombies/game"
@@ -61,9 +63,9 @@ type envState struct {
 
 // pendingBatch is a stashed actions message waiting for the freeze gate to
 // open (e.g., actions that arrived while the farm was frozen). It is applied
-// exactly once, after unfreeze.
+// exactly once, after unfreeze. §3b: no batch_seq on the wire — the freeze
+// gate + lockstep loop are the backpressure, not a sequence number.
 type pendingBatch struct {
-	seq     int64
 	actions []ActionMsg
 }
 
@@ -76,7 +78,7 @@ type farm struct {
 	gate          *freezeGate
 	batchSeq      int64
 	inFlight      bool
-	awaitedSeq    int64
+	diag          stdio.Writer
 	batchActive   []*envState
 	pending       *pendingBatch
 	shutdown      bool
@@ -111,6 +113,7 @@ func newFarm(cfg config, ring *ring) *farm {
 		cfg:  cfg,
 		ring: ring,
 		gate: &freezeGate{},
+		diag: os.Stderr,
 		pool: make([]*envState, cfg.batch),
 	}
 	for i := range f.pool {
@@ -118,6 +121,13 @@ func newFarm(cfg config, ring *ring) *farm {
 	}
 	f.nextEp = int64(cfg.batch)
 	return f
+}
+
+// diagf writes one diagnostic line to the farm's diagnostic writer (default
+// os.Stderr). Diagnostics go to stderr, NEVER stdout: stdout is strictly the
+// JSON-lines control plane (§3b).
+func (f *farm) diagf(format string, args ...any) {
+	fmt.Fprintf(f.diag, format, args...)
 }
 
 // paramsFor derives one episode's Params from the config.
@@ -250,53 +260,59 @@ func (f *farm) emitBatch(io farmIO) error {
 		return err
 	}
 	f.inFlight = true
-	f.awaitedSeq = seq
 	f.batchActive = active
 	return nil
 }
 
-// applyActions applies the batch's actions as one decision tick per env.
-// Index-aligned with the emitted batch; missing entries are silent skips.
-func (f *farm) applyActions(io farmIO, actions []ActionMsg) {
-	for i, e := range f.batchActive {
-		if i >= len(actions) {
-			break
-		}
-		act := actionToGame(actions[i])
-		snap := e.world.Step(act.Commands())
-		e.tick++
-		e.digest.Add(e.tick, snap)
-		f.checkEpisodeEnd(io, e, snap)
-	}
-	f.inFlight = false
-	f.awaitedSeq = 0
-	f.batchActive = nil
+// applyActions applies the trainer's actions to the in-flight batch as one
+// decision tick per env. §3b: actions are self-describing (each carries its
+// own env_id), so they are routed by env id, never by position.
+func (f *farm) applyActions(farmIO farmIO, actions []ActionMsg) {
+	f.applyBatch(farmIO, actions)
 }
 
-// applyPending applies a stashed actions message (arrived while frozen) as
-// one decision tick per env.
-func (f *farm) applyPending(io farmIO) {
+// applyPending applies a stashed actions message (arrived while frozen) with
+// the same env_id routing as applyActions.
+func (f *farm) applyPending(farmIO farmIO) {
 	if f.pending == nil {
 		return
 	}
-	pending := f.pending
+	actions := f.pending.actions
 	f.pending = nil
 	if f.batchActive == nil {
 		// defensive: no batch survives an unfreeze with pending actions
 		return
 	}
-	for i, e := range f.batchActive {
-		if i >= len(pending.actions) {
-			break
+	f.applyBatch(farmIO, actions)
+}
+
+// applyBatch routes each action to the in-flight env carrying its env_id and
+// applies it as one decision tick. Actions for env ids that are not in the
+// in-flight batch are rejected with a stderr diagnostic — never silent, never
+// a stall. §3b: there is no batch_seq on the wire; the lockstep loop + freeze
+// gate are the staleness gate.
+func (f *farm) applyBatch(farmIO farmIO, actions []ActionMsg) {
+	byID := make(map[int]*envState, len(f.batchActive))
+	for _, e := range f.batchActive {
+		byID[e.id] = e
+	}
+	var unmatched int
+	for _, a := range actions {
+		e, ok := byID[a.EnvID]
+		if !ok {
+			unmatched++
+			continue
 		}
-		act := actionToGame(pending.actions[i])
+		act := actionToGame(a)
 		snap := e.world.Step(act.Commands())
 		e.tick++
 		e.digest.Add(e.tick, snap)
-		f.checkEpisodeEnd(io, e, snap)
+		f.checkEpisodeEnd(farmIO, e, snap)
+	}
+	if unmatched > 0 {
+		f.diagf("farm: ignoring %d action(s) for env_id(s) not in the in-flight batch\n", unmatched)
 	}
 	f.inFlight = false
-	f.awaitedSeq = 0
 	f.batchActive = nil
 }
 
@@ -315,7 +331,7 @@ func (f *farm) emitEpisodeEnd(io farmIO, e *envState, outcome string, snap contr
 		Digest:        e.digest.Hex(),
 	}
 	if err := io.Emit(msg); err != nil {
-		fmt.Printf("farm: episode_end emit failed: %v\n", err)
+		f.diagf("farm: episode_end emit failed: %v\n", err)
 	}
 }
 
@@ -361,10 +377,13 @@ epoch:
 					f.pending = nil
 				}
 			case Actions:
-				if f.inFlight && msg.BatchSeq == f.awaitedSeq {
-					f.pending = &pendingBatch{seq: msg.BatchSeq, actions: msg.Actions}
+				if f.inFlight {
+					// Stash: applied exactly once, after unfreeze. §3b: no
+					// batch_seq on the wire — the freeze gate is the
+					// backpressure, not a sequence number.
+					f.pending = &pendingBatch{actions: msg.Actions}
 				} else {
-					fmt.Printf("farm: ignoring stray actions batch_seq=%d (awaiting=%d)\n", msg.BatchSeq, f.awaitedSeq)
+					f.diagf("farm: ignoring actions batch while no batch is in flight (%d actions)\n", len(msg.Actions))
 				}
 			case ShutdownMsg:
 				f.emitShutdown(io, "shutdown")
@@ -402,7 +421,7 @@ epoch:
 					case ShutdownMsg:
 						f.shutdown = true
 					case Actions:
-						fmt.Printf("farm: ignoring actions before an obs_batch_ready was emitted\n")
+						f.diagf("farm: ignoring actions before an obs_batch_ready was emitted\n")
 					default:
 						return fmt.Errorf("protocol: unexpected message type on control plane")
 					}
@@ -433,10 +452,9 @@ epoch:
 		}
 		switch msg := m.(type) {
 		case Actions:
-			if msg.BatchSeq != f.awaitedSeq {
-				fmt.Printf("farm: ignoring stale actions batch_seq=%d (awaiting=%d)\n", msg.BatchSeq, f.awaitedSeq)
-				continue epoch
-			}
+			// §3b: no batch_seq on the wire — the lockstep loop IS the
+			// staleness gate. Any actions batch received while one is in
+			// flight applies to it, routed by self-describing env_id.
 			f.applyActions(io, msg.Actions)
 		case FreezeMsg:
 			f.gate.Freeze()

@@ -1,4 +1,5 @@
-// protocol.go — Story 11 T5: the policy boundary protocol (Go producer side).
+// protocol.go — Story 11 T5 (+ Wave 2 follow-up): the policy boundary protocol
+// (Go producer side).
 //
 // Implemented per STORY_11_PROTOCOL.md (frozen seam):
 //
@@ -7,7 +8,9 @@
 //     fields per the protocol:
 //     obs_batch_ready  (farm -> trainer) observation batch ready, carrying
 //     parallel env_ids/slot_indices lists (§3a, FROZEN)
-//     actions         (trainer -> farm) per-env commands inline (tiny)
+//     actions         (trainer -> farm) per-env commands inline (§3b, FROZEN:
+//     FLAT {"type":"actions","actions":[{"env_id":i,"cmd":c,
+//     "target_x":x,"target_y":y}]}, NO batch_seq on the wire)
 //     freeze          (trainer -> farm) stop episode advancement
 //     unfreeze        (trainer -> farm) resume episode advancement
 //     episode_end     (farm -> trainer) one episode terminated
@@ -20,6 +23,11 @@
 // startup if its compiled-in ObsSchemaVersion is not the protocol's v1 (the
 // producer-side half of the §6 pinning rule — the consumer (trainer) re-checks
 // the same constant at connection time and fails loudly on mismatch).
+//
+// Malformed input discipline (§3b): the input path rejects malformed lines
+// hard — unknown types, missing required fields, bad types are errors, never
+// silent. Diagnostics go to stderr, NEVER stdout (stdout is strictly
+// JSON-lines).
 //
 // Transport-agnostic by construction: the shapes are transport-agnostic, so
 // the v2 in-process variant (row 67) reuses the same types.
@@ -53,28 +61,30 @@ type ObsBatchReady struct {
 	SlotIndices   []int  `json:"slot_indices"`
 }
 
-// CellTarget is the (x, y) cell of a target. Nil in actions means "no
-// target" (skip commands); out-of-range targets are sim-side rejections.
-type CellTarget struct {
-	X int32 `json:"x"`
-	Y int32 `json:"y"`
-}
-
-// ActionMsg is one env's action at one decision point. cmd is the frozen
-// enum (0=skip, 1=move-to, 2=build-wall, 3=build-tower, 4=demolish); target
-// is nil for skip (protocol §2).
+// ActionMsg is one env's action at one decision point, in the §3b FLAT wire
+// shape: {"env_id":<int>,"cmd":<int>,"target_x":<int|null>,"target_y":<int|null>}.
+// env_id and cmd are required; target_x/target_y carry the cell for non-skip
+// cmds and are absent (null) for skip (cmd 0). cmd is the frozen enum
+// (0=skip, 1=move-to, 2=build-wall, 3=build-tower, 4=demolish).
+//
+// There is NO batch_seq on the wire (§3b): §3a's obs_batch_ready carries no
+// sequence number, so the trainer cannot echo one. Staleness/backpressure is
+// handled by the lockstep loop + freeze gate, not by a wire sequence. A
+// batch_seq field on an incoming line (legacy/foreign producer) is ignored —
+// encoding/json drops unknown fields and the farm must not require it.
 type ActionMsg struct {
-	Cmd    int         `json:"cmd"`
-	Target *CellTarget `json:"target"`
+	EnvID   int  `json:"env_id"`
+	Cmd     int  `json:"cmd"`
+	TargetX *int `json:"target_x"`
+	TargetY *int `json:"target_y"`
 }
 
-// Actions is the trainer -> farm action batch. Actions[i] is the action for
-// the i-th env of the current obs_batch_ready (index-aligned, in emitted
-// order). A missing or short entry is a silent skip (sim-side no-op).
+// Actions is the trainer -> farm action batch (§3b canonical shape). Actions
+// are self-describing: each entry carries its own env_id, so the farm routes
+// by env id, never by position ("no positional dependence", §3b).
 type Actions struct {
-	Type     string      `json:"type"`
-	BatchSeq int64       `json:"batch_seq"`
-	Actions  []ActionMsg `json:"actions"`
+	Type    string      `json:"type"`
+	Actions []ActionMsg `json:"actions"`
 }
 
 // EpisodeEnd is the farm -> trainer termination signal for one episode
@@ -120,10 +130,56 @@ func checkSchemaVersion() error {
 	return nil
 }
 
+// actionWire is the raw §3b per-action shape used at parse time. Pointer
+// fields distinguish "absent" from "zero", which is what the strict
+// missing-field discipline needs: env_id and cmd are REQUIRED, and
+// target_x/target_y are required together for non-skip cmds (ignored for
+// skip).
+type actionWire struct {
+	EnvID   *int `json:"env_id"`
+	Cmd     *int `json:"cmd"`
+	TargetX *int `json:"target_x"`
+	TargetY *int `json:"target_y"`
+}
+
+// parseAction decodes and validates one §3b per-action object. Hard error on
+// any malformed shape: missing env_id/cmd, out-of-range cmd, missing or
+// half-present target for a non-skip cmd, bad JSON types.
+func parseAction(idx int, elem []byte) (ActionMsg, error) {
+	var w actionWire
+	if err := json.Unmarshal(elem, &w); err != nil {
+		return ActionMsg{}, fmt.Errorf("protocol: actions[%d]: malformed: %w", idx, err)
+	}
+	if w.EnvID == nil {
+		return ActionMsg{}, fmt.Errorf("protocol: actions[%d]: missing required field env_id", idx)
+	}
+	if w.Cmd == nil {
+		return ActionMsg{}, fmt.Errorf("protocol: actions[%d]: missing required field cmd", idx)
+	}
+	if *w.Cmd < 0 || *w.Cmd >= game.ActionCount {
+		return ActionMsg{}, fmt.Errorf("protocol: actions[%d]: cmd %d out of range [0, %d)", idx, *w.Cmd, game.ActionCount)
+	}
+	// target_x/target_y: required together for non-skip cmds; must be present
+	// together or absent together for every cmd (skip ignores any target).
+	if (w.TargetX == nil) != (w.TargetY == nil) {
+		return ActionMsg{}, fmt.Errorf("protocol: actions[%d]: target_x/target_y must be present together", idx)
+	}
+	if *w.Cmd != int(game.ActionSkip) && w.TargetX == nil {
+		return ActionMsg{}, fmt.Errorf("protocol: actions[%d]: cmd %d requires target_x/target_y", idx, *w.Cmd)
+	}
+	m := ActionMsg{EnvID: *w.EnvID, Cmd: *w.Cmd}
+	if w.TargetX != nil {
+		x, y := *w.TargetX, *w.TargetY
+		m.TargetX, m.TargetY = &x, &y
+	}
+	return m, nil
+}
+
 // actionToGame converts a decoded ActionMsg to the sim's Action. Out-of-range
-// cmds normalize to skip (the sim can never receive a cmd outside 0..4);
-// non-skip actions with a nil target also normalize to skip (a nil target is
-// meaningless for move-to/build/demolish — same discipline as RunEpisode).
+// cmds normalize to skip (defense in depth — the parser already rejects them,
+// and the sim can never receive a cmd outside 0..4); non-skip actions with a
+// missing target also normalize to skip (a nil target is meaningless for
+// move-to/build/demolish — same discipline as RunEpisode).
 func actionToGame(m ActionMsg) game.Action {
 	if m.Cmd < 0 || m.Cmd >= game.ActionCount {
 		return game.Action{Cmd: game.ActionSkip}
@@ -132,19 +188,19 @@ func actionToGame(m ActionMsg) game.Action {
 	if cmd == game.ActionSkip {
 		return game.Action{Cmd: game.ActionSkip}
 	}
-	if m.Target == nil {
+	if m.TargetX == nil || m.TargetY == nil {
 		return game.Action{Cmd: game.ActionSkip}
 	}
 	return game.Action{
 		Cmd:    cmd,
-		Target: contract.Vec2{X: m.Target.X, Y: m.Target.Y},
+		Target: contract.Vec2{X: int32(*m.TargetX), Y: int32(*m.TargetY)},
 	}
 }
 
 // parseControlMessage decodes one stdin/stdout line into a typed message.
 // Only the trainer -> farm types are accepted (actions, freeze, unfreeze,
 // shutdown); obs_batch_ready and episode_end are farm -> trainer messages and
-// are protocol violations on the input path.
+// are protocol violations on the input path. Every rejection is a hard error.
 func parseControlMessage(line []byte) (any, error) {
 	var head struct {
 		Type string `json:"type"`
@@ -154,14 +210,28 @@ func parseControlMessage(line []byte) (any, error) {
 	}
 	switch head.Type {
 	case MsgActions:
-		var m Actions
-		if err := json.Unmarshal(line, &m); err != nil {
+		var raw struct {
+			Type    string            `json:"type"`
+			Actions []json.RawMessage `json:"actions"`
+		}
+		if err := json.Unmarshal(line, &raw); err != nil {
 			return nil, fmt.Errorf("protocol: malformed actions: %w", err)
 		}
-		if m.Type != MsgActions {
-			return nil, fmt.Errorf("protocol: actions type mismatch (%q)", m.Type)
+		if raw.Type != MsgActions {
+			return nil, fmt.Errorf("protocol: actions type mismatch (%q)", raw.Type)
 		}
-		return m, nil
+		if raw.Actions == nil {
+			return nil, fmt.Errorf(`protocol: actions message missing required "actions" array`)
+		}
+		actions := make([]ActionMsg, 0, len(raw.Actions))
+		for i, elem := range raw.Actions {
+			a, err := parseAction(i, elem)
+			if err != nil {
+				return nil, err
+			}
+			actions = append(actions, a)
+		}
+		return Actions{Type: MsgActions, Actions: actions}, nil
 	case MsgFreeze:
 		return FreezeMsg{Type: MsgFreeze}, nil
 	case MsgUnfreeze:
