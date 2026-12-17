@@ -19,6 +19,33 @@
 // while it is newest and for one tick after; clients render the newest
 // snapshot immediately and do not retain older ones across ticks (contract
 // documents this reuse).
+//
+// Determinism audit (Story 9): clean. See game/determinism_test.go for the
+// table-driven proof and this summary for the findings:
+//   - No map iteration anywhere in non-test code (maps appear only in test
+//     helpers); no clock reads, no time import (the sim advances by ticks
+//     only); no goroutines, channels, mutexes or sort helpers anywhere
+//     in package game.
+//   - Randomness: one source, seeded per World in NewGame
+//     (rand.New(rand.NewSource(seed))), consumed only by the wave
+//     scheduler's edgeCell; never global, never seeded from the clock.
+//   - Ordered processing: wave spawns (fire loop, spawn index order),
+//     zombie movement (pos index order, fixed dirOrder tie-break rotated
+//     by index), aggro decisions (pos index order), chase, unit movement
+//     and placement (unit index order), tower fire (cell index order;
+//     target scans in pos index order with strict-< ties -> lowest zombie
+//     index), unit combat (zombie damage pass in index order; unit
+//     targeting in unit index order with claim-based distinct targets;
+//     deaths resolve in index order, zombies before units) — all
+//     index/sequence based. The flow field is a binary Dijkstra heap keyed
+//     on (dist<<32|cell): a total, deterministic order with lazy deletion.
+//     The entity log is append-only and mirrored by per-kind cursors in
+//     syncEntityViews; killZombie removes entries in place, preserving
+//     survivor order.
+//   - The mechanical half of this audit lives in
+//     TestDeterminismSourceScan (static grep), TestDeterminismAudit +
+//     TestSnapshotIdentityEveryTick + TestPerWorldRNGIsolated +
+//     TestDifferentSeedsDiverge + TestCommandGenDeterminism (behavioral).
 package game
 
 import (
