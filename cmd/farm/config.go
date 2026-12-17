@@ -25,6 +25,7 @@ const (
 	defaultHorizon     = int64(1000)
 	defaultActInterval = int64(5)
 	defaultMaxEpisodes = 0 // 0 = run until shutdown / trainer EOF
+	defaultNumUnits    = game.InitialUnits
 )
 
 // config is the parsed farm configuration.
@@ -38,6 +39,7 @@ type config struct {
 	actInterval int64
 	mmapPath    string
 	maxEpisodes int64
+	numUnits    int
 }
 
 // errHelp is returned when the user asked for help; the caller exits 0.
@@ -60,6 +62,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	actInterval := fs.Int64("actinterval", defaultActInterval, "ticks between decisions (K, protocol default 5)")
 	mmapPath := fs.String("mmap", "", "path of the mmap data-plane file (default: temp dir farm-ring.bin)")
 	maxEpisodes := fs.Int64("max-episodes", defaultMaxEpisodes, "exit cleanly after this many episodes end (0 = forever)")
+	numUnits := fs.Int("numunits", defaultNumUnits, "finite starting-army size per episode (curriculum knob; applied via w.SetNumUnits)")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return cfg, errHelp{}
@@ -75,6 +78,7 @@ func parseFlags(args []string, stderr io.Writer) (config, error) {
 	cfg.actInterval = *actInterval
 	cfg.mmapPath = *mmapPath
 	cfg.maxEpisodes = *maxEpisodes
+	cfg.numUnits = *numUnits
 
 	if err := cfg.validate(); err != nil {
 		return cfg, err
@@ -97,6 +101,9 @@ func (c config) validate() error {
 	}
 	if c.maxEpisodes < 0 {
 		return fmt.Errorf("max-episodes must be >= 0 (got %d)", c.maxEpisodes)
+	}
+	if c.numUnits < 0 {
+		return fmt.Errorf("num-units must be >= 0 (got %d)", c.numUnits)
 	}
 	return nil
 }

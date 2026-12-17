@@ -91,6 +91,7 @@ func newEnv(id int, p Params, epSeq int64) *envState {
 	w.SetWaveGrowth(p.WaveGrowth)
 	w.SetWaveInterval(p.WaveInterval)
 	w.SetScoreWeight(p.ScoreWeight)
+	w.SetNumUnits(p.NumUnits)
 	digest := game.NewStateHasher(game.Width, game.Height)
 	digest.Add(0, w.Snapshot())
 	return &envState{
@@ -128,6 +129,7 @@ func (f *farm) paramsFor(epSeq int64) Params {
 		WaveGrowth:   f.cfg.waveGrowth,
 		WaveInterval: f.cfg.waveInt,
 		ScoreWeight:  f.cfg.scoreWt,
+		NumUnits:     f.cfg.numUnits,
 	}
 }
 

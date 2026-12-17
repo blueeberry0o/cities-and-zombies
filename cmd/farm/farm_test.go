@@ -23,6 +23,7 @@ func testConfig(batch int, horizon int64) config {
 		horizon:     horizon,
 		actInterval: 5,
 		maxEpisodes: 0,
+		numUnits:    game.InitialUnits,
 	}
 }
 

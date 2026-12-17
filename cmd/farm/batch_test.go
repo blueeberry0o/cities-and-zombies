@@ -32,6 +32,7 @@ func newReference(t *testing.T, p Params) *referenceEnv {
 	w.SetWaveGrowth(p.WaveGrowth)
 	w.SetWaveInterval(p.WaveInterval)
 	w.SetScoreWeight(p.ScoreWeight)
+	w.SetNumUnits(p.NumUnits)
 	d := game.NewStateHasher(game.Width, game.Height)
 	d.Add(0, w.Snapshot())
 	return &referenceEnv{world: w, digest: d, tick: 0}

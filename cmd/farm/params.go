@@ -31,6 +31,9 @@ type Params struct {
 	WaveInterval int64
 	// ScoreWeight is the score-formula scale (game.ScoreWeight default).
 	ScoreWeight float64
+	// NumUnits is the finite starting-army size (game.InitialUnits default,
+	// curriculum knob — applied per episode via w.SetNumUnits).
+	NumUnits int
 }
 
 // validate reports a human-readable error if the params are not actionable.
@@ -44,6 +47,9 @@ func (p Params) validate() error {
 	if p.WaveInterval < 1 {
 		return fmt.Errorf("wave interval must be >= 1 (got %d)", p.WaveInterval)
 	}
+	if p.NumUnits < 0 {
+		return fmt.Errorf("num-units must be >= 0 (got %d)", p.NumUnits)
+	}
 	return nil
 }
 
@@ -51,13 +57,14 @@ func (p Params) validate() error {
 // It is stable across processes: floats are formatted with a minimal hex
 // float representation that round-trips exactly.
 func (p Params) hash() string {
-	s := fmt.Sprintf("seed=%d|horizon=%d|actinterval=%d|wavegrowth=%s|waveinterval=%d|scoreweight=%s",
+	s := fmt.Sprintf("seed=%d|horizon=%d|actinterval=%d|wavegrowth=%s|waveinterval=%d|scoreweight=%s|numunits=%d",
 		p.Seed,
 		p.HorizonTicks,
 		p.ActInterval,
 		strconv.FormatFloat(p.WaveGrowth, 'g', -1, 64),
 		p.WaveInterval,
-		strconv.FormatFloat(p.ScoreWeight, 'g', -1, 64))
+		strconv.FormatFloat(p.ScoreWeight, 'g', -1, 64),
+		p.NumUnits)
 	sum := sha256.Sum256([]byte(s))
 	return fmt.Sprintf("%x", sum)
 }
