@@ -3,6 +3,8 @@ package client
 import (
 	"bytes"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -661,5 +663,361 @@ func TestWallGlyphNoColor(t *testing.T) {
 	frame := out.String()
 	if !strings.Contains(frame, "W") {
 		t.Errorf("wall glyph 'W' missing from frame: %q", frame)
+	}
+}
+
+// --- Story 10 hardening: renderer invariants ---
+
+// TestCellColorByKind pins every cell-color mapping directly (the renderer's
+// cellColor is a total function: unknown kinds render neutrally).
+func TestCellColorByKind(t *testing.T) {
+	cases := []struct {
+		name string
+		cell contract.CellState
+		want string
+	}{
+		{"city kind", contract.CellState{Kind: contract.KindCity, IsCity: false}, colCity},
+		{"city via IsCity short-circuit", contract.CellState{Kind: contract.KindEmpty, IsCity: true}, colCity},
+		{"zombie", contract.CellState{Kind: contract.KindZombie}, colZombie},
+		{"unit", contract.CellState{Kind: contract.KindUnit}, colUnit},
+		{"wall", contract.CellState{Kind: contract.KindWall}, colWall},
+		{"tower", contract.CellState{Kind: contract.KindTower}, colTower},
+		{"empty", contract.CellState{Kind: contract.KindEmpty}, colEmpty},
+		{"unknown kind", contract.CellState{Kind: contract.Kind(200)}, colEmpty},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cellColor(tc.cell); got != tc.want {
+				t.Errorf("cellColor(%s) = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestCellGlyphByKind pins the monochrome shape mapping directly: every
+// known kind has a distinct single glyph, unknown kinds render as a space.
+func TestCellGlyphByKind(t *testing.T) {
+	cases := []struct {
+		name string
+		cell contract.CellState
+		want byte
+	}{
+		{"city", contract.CellState{Kind: contract.KindCity, IsCity: true}, '#'},
+		{"zombie", contract.CellState{Kind: contract.KindZombie}, 'z'},
+		{"unit", contract.CellState{Kind: contract.KindUnit}, '+'},
+		{"wall", contract.CellState{Kind: contract.KindWall}, 'W'},
+		{"tower", contract.CellState{Kind: contract.KindTower}, 'T'},
+		{"empty", contract.CellState{Kind: contract.KindEmpty}, ' '},
+		{"unknown", contract.CellState{Kind: contract.Kind(200)}, ' '},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cellGlyph(tc.cell); got != tc.want {
+				t.Errorf("cellGlyph(%s) = %q, want %q", tc.name, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestZombieStackGlyphClamps pins the no-color depth-digit mapping: below
+// 1 reads as 1 (a single zombie on the cell), 1..9 reads the digit, and
+// anything deeper than the occupancy cap reads 9.
+func TestZombieStackGlyphClamps(t *testing.T) {
+	cases := []struct {
+		depth int
+		want  byte
+	}{
+		{-3, '1'},
+		{0, '1'},
+		{1, '1'},
+		{5, '5'},
+		{9, '9'},
+		{10, '9'},
+		{42, '9'},
+	}
+	for _, tc := range cases {
+		if got := zombieStackGlyph(tc.depth); got != tc.want {
+			t.Errorf("zombieStackGlyph(%d) = %q, want %q", tc.depth, got, tc.want)
+		}
+	}
+}
+
+// TestClampI32Bounds pins the direct clamp rule (below lo, above hi, in
+// range) — the cursor clamps to the grid through this helper.
+func TestClampI32Bounds(t *testing.T) {
+	if got := clampI32(-5, 0, 9); got != 0 {
+		t.Errorf("clampI32(-5,0,9) = %d, want 0", got)
+	}
+	if got := clampI32(10, 0, 9); got != 9 {
+		t.Errorf("clampI32(10,0,9) = %d, want 9", got)
+	}
+	if got := clampI32(5, 0, 9); got != 5 {
+		t.Errorf("clampI32(5,0,9) = %d, want 5", got)
+	}
+}
+
+// TestRenderPropagatesWriterError: a failing writer must surface the error
+// (and not panic on partial output); the frame loop's exit path relies on
+// this.
+func TestRenderPropagatesWriterError(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var fail writerError
+	r := NewANSI(&fail)
+	r.Color = true
+	s := snapshot(10, 5, 0, 0, 1, 1)
+	if err := r.Render(s); err == nil {
+		t.Error("Render must propagate the writer error")
+	}
+}
+
+// writerError is a writer that always fails; used to pin the renderer's
+// error path.
+type writerError struct{}
+
+func (w *writerError) Write([]byte) (int, error) { return 0, errWrite }
+
+var errWrite = errFailed{}
+
+type errFailed struct{}
+
+func (e errFailed) Error() string { return "write failed (test)" }
+
+// TestCursorOverlayEmptyCellColorMode: in color mode, the cursor overlay on
+// an empty cell is reverse-video + the empty-ground color code + a space.
+func TestCursorOverlayEmptyCellColorMode(t *testing.T) {
+	var out bytes.Buffer
+	r := newColorRenderer(&out)
+	cur := contract.Vec2{X: 8, Y: 0} // empty cell, outside the city block
+	r.Cursor = &cur
+	s := snapshot(10, 5, 3, 1, 3, 2)
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	want := "\x1b[7m" + colEmpty + " "
+	if !strings.Contains(frame, want) {
+		t.Errorf("frame must contain the reverse-video empty-cell overlay %q", want)
+	}
+}
+
+// TestCursorOverlayOnZombieCellNoColor: the cursor on a zombie cell
+// renders a reverse-video overlay of the cell's base glyph (the
+// stack-depth digit path is exercised separately by the no-color
+// stack-depth fixture).
+func TestCursorOverlayOnZombieCellNoColor(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	s := snapshotWithZombies(10, 5, 0, 0, 0, 0, []contract.Vec2{{X: 2, Y: 2}})
+	s.Entities = append(s.Entities, contract.EntityView{
+		ID: 1, Kind: contract.KindZombie, Pos: contract.Vec2{X: 2, Y: 2},
+	})
+	var out bytes.Buffer
+	r := NewANSI(&out) // detection -> no-color
+	cur := contract.Vec2{X: 2, Y: 2}
+	r.Cursor = &cur
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	// OBSERVED BEHAVIOR (pinned): the cursor on a zombie cell inverts the
+	// base glyph 'z' — the stack-depth digit ('1'..) applies only to the
+	// non-cursor path, NOT the cursor path. This pins the current behavior
+	// pending the lead's ruling on whether the overlay should invert the
+	// stack digit instead (request S10-CLI-003).
+	if !strings.Contains(frame, "\x1b[7mz\x1b[0m") {
+		t.Errorf("zombie cursor overlay must be reverse-video of the base glyph 'z' (observed): %q", frame)
+	}
+	if n := strings.Count(frame, "+"); n != 0 {
+		t.Errorf("stray '+' glyphs = %d, want 0", n)
+	}
+}
+
+// TestCursorOverlayOnZombieCellColorMode: the cursor on a zombie cell in
+// color mode inverts the cell's own color block.
+func TestCursorOverlayOnZombieCellColorMode(t *testing.T) {
+	var out bytes.Buffer
+	r := newColorRenderer(&out)
+	s := snapshotWithZombies(10, 5, 0, 0, 0, 0, []contract.Vec2{{X: 2, Y: 2}})
+	cur := contract.Vec2{X: 2, Y: 2}
+	r.Cursor = &cur
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	want := "\x1b[7m" + colZombie + " "
+	if !strings.Contains(frame, want) {
+		t.Errorf("zombie cursor overlay must be reverse-video of the zombie color: %q", frame)
+	}
+}
+
+// TestCursorOverlaySelectedUnitCellWins: when the cursor and the selected
+// unit share a cell, the cursor branch wins — the cell carries reverse-video
+// + the unit's own color (not the selected-unit yellow), and no yellow is
+// emitted anywhere else for that unit.
+func TestCursorOverlaySelectedUnitCellWins(t *testing.T) {
+	var out bytes.Buffer
+	r := newColorRenderer(&out)
+	p := contract.Vec2{X: 2, Y: 2}
+	s := snapshotWithUnits(10, 5, 0, 0, 0, 0, []contract.Vec2{{X: 2, Y: 2}})
+	r.Cursor = &p
+	r.Selected = &p
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	want := "\x1b[7m" + colUnit + " "
+	if !strings.Contains(frame, want) {
+		t.Errorf("selected-unit cursor overlay must be reverse-video of the unit color: %q", frame)
+	}
+	if n := strings.Count(frame, colUnitSel); n != 0 {
+		t.Errorf("selected-unit yellow emitted %d times, want 0 (cursor branch wins)", n)
+	}
+}
+
+// TestCursorOverlaySelectedUnitOtherCellKeepsYellow: with the cursor on one
+// cell and the selected unit on another, the shared cell's content keeps
+// its own treatment: the selected unit cell carries the yellow selected
+// color while the cursor cell carries reverse-video of its own cell.
+func TestCursorOverlaySelectedUnitOtherCellKeepsYellow(t *testing.T) {
+	var out bytes.Buffer
+	r := newColorRenderer(&out)
+	sel := contract.Vec2{X: 2, Y: 2}
+	cur := contract.Vec2{X: 8, Y: 0}
+	s := snapshotWithUnits(10, 5, 0, 0, 0, 0, []contract.Vec2{{X: 2, Y: 2}})
+	r.Cursor = &cur
+	r.Selected = &sel
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := out.String()
+	if n := strings.Count(frame, colUnitSel); n != 1 {
+		t.Errorf("selected yellow emitted %d times, want 1", n)
+	}
+	if !strings.Contains(frame, "\x1b[7m"+colEmpty+" ") {
+		t.Errorf("cursor cell must carry reverse-video of empty-cell color: %q", frame)
+	}
+}
+
+// TestStatusLineCityZero: the status line renders zero city HP exactly
+// (post-game-over state), in both color modes.
+func TestStatusLineCityZero(t *testing.T) {
+	for _, color := range []bool{true, false} {
+		t.Run(map[bool]string{true: "color", false: "no-color"}[color], func(t *testing.T) {
+			t.Setenv("NO_COLOR", map[bool]string{true: "", false: "1"}[color])
+			var out bytes.Buffer
+			r := NewANSI(&out)
+			r.Color = color
+			h := hudSnapshot{tick: 900, wave: 3, alive: 2, cityHP: 0, cityMaxHP: 500, res: 7, score: 99}
+			s := statusFor(snapshot(10, 5, 0, 0, 1, 1), h)
+			if err := r.Render(s); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			_, status := gridAndStatusLines(out.String())
+			if want := wantStatusLine(h); status != want {
+				t.Errorf("status line = %q, want %q", status, want)
+			}
+		})
+	}
+}
+
+// TestFrameGeometryTinyGrid: a degenerate 1x1 grid renders without panic,
+// emits one cell glyph per row, and still carries the status/hint tail.
+func TestFrameGeometryTinyGrid(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := NewANSI(&out)
+	s := snapshot(1, 1, 0, 0, 0, 0)
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := stripEscapes(out.String())
+	lines := strings.Split(frame, "\n")
+	if len(lines) < 3 {
+		t.Fatalf("tiny frame lines = %d, want >= 3 (1 grid + status + hint)", len(lines))
+	}
+	if !strings.Contains(frame, "tick 1") {
+		t.Errorf("status line missing tick: %q", frame)
+	}
+}
+
+// TestFrameGeometryZeroGridNoPanic: a zero-sized snapshot (grid with no
+// cells) renders without panic; the status line still carries the numbers.
+func TestFrameGeometryZeroGridNoPanic(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	var out bytes.Buffer
+	r := NewANSI(&out)
+	s := snapshot(0, 0, 0, 0, 0, 0)
+	if err := r.Render(s); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	frame := stripEscapes(out.String())
+	if !strings.Contains(frame, "tick") {
+		t.Errorf("zero-size frame lost the status line: %q", frame)
+	}
+}
+
+// --- Story 10 hardening: color-detection and probe file-kind paths ---
+
+// TestDetectColorEnabledCharDevice: a real character device (/dev/null)
+// with a color-friendly environment resolves to color-enabled — exercises
+// the file-half of DetectColorEnabled (the env half is pinned by the
+// env-table tests).
+func TestDetectColorEnabledCharDevice(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+	f, err := os.Open("/dev/null")
+	if err != nil {
+		t.Skipf("/dev/null unavailable: %v", err)
+	}
+	defer f.Close()
+	if !DetectColorEnabled(f) {
+		t.Error("DetectColorEnabled(/dev/null) = false, want true (character device + color env)")
+	}
+}
+
+// TestDetectColorEnabledRegularFile: a regular file is not a character
+// device, so color is disabled — even with envAllowsColor() == true.
+func TestDetectColorEnabledRegularFile(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("TERM", "xterm-256color")
+	// A regular file is the file kind most likely to be probed (redirect):
+	// no terminal behind it, so color is disabled.
+	p := filepath.Join(t.TempDir(), "regular.txt")
+	if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+		t.Fatalf("create regular file: %v", err)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatalf("open regular file: %v", err)
+	}
+	defer f.Close()
+	if DetectColorEnabled(f) {
+		t.Error("DetectColorEnabled(regular file) = true, want false (not a character device)")
+	}
+}
+
+// TestProbeTerminalSizeRegularFile: the ioctl fails on a regular file —
+// the probe returns the zero ("unknown") size and the renderer falls back
+// to drawing the full grid.
+func TestProbeTerminalSizeRegularFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "regular.txt")
+	if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+		t.Fatalf("create regular file: %v", err)
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		t.Fatalf("open regular file: %v", err)
+	}
+	defer f.Close()
+	if size := ProbeTerminalSize(f); size != (TerminalSize{}) {
+		t.Errorf("ProbeTerminalSize(regular file) = %+v, want zero size", size)
+	}
+}
+
+// TestProbeTerminalSizeNonFileWriter: a non-*os.File writer has no
+// terminal — the probe returns the zero size without touching the writer.
+func TestProbeTerminalSizeNonFileWriter(t *testing.T) {
+	var out bytes.Buffer
+	if size := ProbeTerminalSize(&out); size != (TerminalSize{}) {
+		t.Errorf("ProbeTerminalSize(buffer) = %+v, want zero size", size)
 	}
 }

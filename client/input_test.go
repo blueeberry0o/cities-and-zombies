@@ -899,3 +899,344 @@ func TestRendererHintLineShowsBuildMode(t *testing.T) {
 		}
 	}
 }
+
+// --- Story 10 hardening: input state machine invariants ---
+
+// TestInputDigitWithNoUnitsIgnored: with no live units, no digit can select
+// anything — '1'..'4' are all out of range. Pins the default-to-group rule
+// the renderer relies on (an unselected move-to is the group command).
+func TestInputDigitWithNoUnitsIgnored(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetUnits(nil)
+	for _, b := range []byte{'0', '1', '2', '3', '4'} {
+		s.Feed([]byte{b})
+		if got := s.SelectedID(); got != 0 {
+			t.Errorf("digit %c with no units: selected = %d, want 0", b, got)
+		}
+	}
+}
+
+// TestInputDigitFiveIgnoredDuringPlay: '5' is not a selection digit — no
+// selection changes and no command is emitted (only '0'-'4' are hotkeys in
+// every mode).
+func TestInputDigitFiveIgnoredDuringPlay(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetUnits([]int64{7, 8})
+	s.Feed([]byte{'2'})
+	cmds, restart := s.Feed([]byte{'5'})
+	if got := s.SelectedID(); got != 8 {
+		t.Errorf("digit 5 changed selection: got %d, want 8", got)
+	}
+	if len(cmds) != 0 || restart {
+		t.Errorf("digit 5 emitted cmds=%+v restart=%v, want none", cmds, restart)
+	}
+}
+
+// TestInputArrowSequenceDirectionPins: ESC [ A/B/C/D moves the cursor in
+// the documented direction (A=up, B=down, C=right, D=left) from a fresh
+// machine. The existing net-zero table case cannot detect a direction
+// inversion; this pins each direction individually.
+func TestInputArrowSequenceDirectionPins(t *testing.T) {
+	type want struct{ dx, dy int32 }
+	cases := []struct {
+		dir  byte
+		want want
+	}{
+		{'A', want{0, -1}},
+		{'B', want{0, 1}},
+		{'C', want{1, 0}},
+		{'D', want{-1, 0}},
+	}
+	for _, tc := range cases {
+		t.Run(string(tc.dir), func(t *testing.T) {
+			s := NewInputState(10, 5) // cursor starts at (5,2)
+			s.Feed([]byte("\x1b[" + string(tc.dir)))
+			if got, want := s.Cursor, (contract.Vec2{X: 5 + tc.want.dx, Y: 2 + tc.want.dy}); got != want {
+				t.Errorf("arrow %c: cursor = %+v, want %+v", tc.dir, got, want)
+			}
+		})
+	}
+}
+
+// TestInputWASDDirectionPins: w/a/s/d move the cursor in the documented
+// direction from a fresh machine.
+func TestInputWASDDirectionPins(t *testing.T) {
+	cases := []struct {
+		key byte
+		dx  int32
+		dy  int32
+	}{
+		{'w', 0, -1},
+		{'a', -1, 0},
+		{'s', 0, 1},
+		{'d', 1, 0},
+	}
+	for _, tc := range cases {
+		s := NewInputState(10, 5) // cursor starts at (5,2)
+		s.Feed([]byte{tc.key})
+		if got, want := s.Cursor, (contract.Vec2{X: 5 + tc.dx, Y: 2 + tc.dy}); got != want {
+			t.Errorf("key %c: cursor = %+v, want %+v", tc.key, got, want)
+		}
+	}
+}
+
+// TestInputArrowUnknownDirectionByteConsumed: ESC [ <unknown> consumes the
+// direction byte, moves nothing, emits no commands — no crash, no bogus
+// motion.
+func TestInputArrowUnknownDirectionByteConsumed(t *testing.T) {
+	s := NewInputState(10, 5)
+	cmds, restart := s.Feed([]byte("\x1b[E"))
+	if s.Cursor != (contract.Vec2{X: 5, Y: 2}) {
+		t.Errorf("unknown arrow direction moved cursor to %+v", s.Cursor)
+	}
+	if len(cmds) != 0 || restart {
+		t.Errorf("unknown arrow direction emitted cmds=%+v restart=%v", cmds, restart)
+	}
+}
+
+// TestInputEmptyChunkIsNoOp: feeding an empty chunk is a no-op — the frame
+// loop always calls Feed with pollKeys' result, which may well be empty.
+func TestInputEmptyChunkIsNoOp(t *testing.T) {
+	s := NewInputState(10, 5)
+	cmds, restart := s.Feed([]byte{})
+	if len(cmds) != 0 || restart {
+		t.Errorf("empty chunk: cmds=%+v restart=%v, want none", cmds, restart)
+	}
+	if s.Cursor != (contract.Vec2{X: 5, Y: 2}) || s.BuildMode() != BuildNone || s.SelectedID() != 0 {
+		t.Errorf("empty chunk changed state: %+v mode=%v selected=%d", s.Cursor, s.BuildMode(), s.SelectedID())
+	}
+}
+
+// TestInputEscPendingSwallowsNextByte: the byte right after a lone ESC is
+// consumed by the Esc-resolution branch and never performs its own action
+// (no cursor move, no mode toggle). A stale ESC pending state thus makes
+// the follow-up byte a no-op.
+func TestInputEscPendingSwallowsNextByte(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.Feed([]byte("w"))  // cursor up
+	s.Feed([]byte{0x1b}) // arm pending
+	s.Feed([]byte("d"))  // swallowed: 'd' does NOT move the cursor
+	if s.Cursor != (contract.Vec2{X: 5, Y: 1}) {
+		t.Errorf("cursor = %+v, want (5,1) (the 'd' after Esc was swallowed)", s.Cursor)
+	}
+	s2 := NewInputState(10, 5)
+	s2.Feed([]byte{0x1b})
+	s2.Feed([]byte("b")) // swallowed: 'b' must NOT enter wall mode
+	if s2.BuildMode() != BuildNone {
+		t.Errorf("wall mode toggled by swallowed 'b': %v", s2.BuildMode())
+	}
+}
+
+// TestInputNormalPlayEscClearsSelection: a lone Esc in the normal (non-build)
+// flow clears the selection — pinned here alongside its companion rule
+// (Esc in a build mode clears the mode, not the selection).
+func TestInputNormalPlayEscClearsSelection(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetUnits([]int64{7, 8})
+	s.Feed([]byte{'2'})
+	if got := s.SelectedID(); got != 8 {
+		t.Fatalf("digit 2: selected = %d, want 8", got)
+	}
+	s.Feed([]byte{0x1b, 'w'}) // pending resolves as lone Esc: clear selection
+	if s.SelectedID() != 0 {
+		t.Errorf("lone Esc in normal play: selected = %d, want 0", s.SelectedID())
+	}
+}
+
+// TestInputBuildModeEscKeepsSelection: in a build mode, a lone Esc cancels
+// the mode but KEEPS the selection (the selection is not the build mode).
+// Enter afterwards is a normal per-unit move-to carrying the selection.
+func TestInputBuildModeEscKeepsSelection(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetUnits([]int64{7, 8})
+	s.Feed([]byte{'2'})
+	s.Feed([]byte("b"))       // wall mode
+	s.Feed([]byte{0x1b, 'w'}) // lone Esc: cancel mode, keep selection, swallow 'w'
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("build mode after Esc = %v, want none", s.BuildMode())
+	}
+	if got := s.SelectedID(); got != 8 {
+		t.Fatalf("Esc in build mode changed selection: %d, want 8", got)
+	}
+	cmds, restart := s.Feed([]byte{'\r'})
+	if restart {
+		t.Error("Enter after Esc must not request restart")
+	}
+	want := []contract.Command{{Type: contract.CmdMoveTo, Target: contract.Vec2{X: 5, Y: 2}, Entity: 8}}
+	if !equalCmds(cmds, want) {
+		t.Errorf("Enter after Esc = %+v, want %+v", cmds, want)
+	}
+}
+
+// TestInputBuildModeEnterEmitsCommandWithoutEntity: inside a build mode, a
+// selected unit must NOT leak into the emitted command — structure commands
+// (wall/tower/demolish) carry no entity even when a unit is selected.
+func TestInputBuildModeEnterEmitsCommandWithoutEntity(t *testing.T) {
+	cases := []struct {
+		key  byte
+		want contract.CommandType
+	}{
+		{'b', contract.CmdBuild},
+		{'t', contract.CmdBuildTower},
+		{'x', contract.CmdDemolish},
+	}
+	for _, tc := range cases {
+		s := NewInputState(10, 5)
+		s.SetUnits([]int64{7, 8, 9})
+		s.Feed([]byte{'3'}) // select unit 9
+		s.Feed([]byte{tc.key})
+		cmds, restart := s.Feed([]byte("\r"))
+		if restart {
+			t.Fatalf("key %c: Enter in build mode requested restart", tc.key)
+		}
+		if len(cmds) != 1 || cmds[0].Type != tc.want || cmds[0].Entity != 0 {
+			t.Fatalf("key %c: Enter in build mode = %+v, want one %v command with entity 0", tc.key, cmds, tc.want)
+		}
+	}
+}
+
+// TestInputModeSwitchChainAcrossAllModes: the three build keys switch
+// modes directly (no cancel-then-reenter), and pressing the mode's own key
+// again toggles back to none.
+func TestInputModeSwitchChainAcrossAllModes(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.Feed([]byte("b"))
+	if s.BuildMode() != BuildWall {
+		t.Fatalf("after 'b': %v", s.BuildMode())
+	}
+	s.Feed([]byte("t"))
+	if s.BuildMode() != BuildTower {
+		t.Fatalf("after 't' in wall mode: %v", s.BuildMode())
+	}
+	s.Feed([]byte("x"))
+	if s.BuildMode() != BuildDemolish {
+		t.Fatalf("after 'x' in tower mode: %v", s.BuildMode())
+	}
+	s.Feed([]byte("b"))
+	if s.BuildMode() != BuildWall {
+		t.Fatalf("after 'b' in demolish mode: %v", s.BuildMode())
+	}
+	s.Feed([]byte("b")) // own key again: cancel
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("repeat 'b': %v, want none", s.BuildMode())
+	}
+	s.Feed([]byte("x"))
+	s.Feed([]byte("x")) // demolish toggles back
+	if s.BuildMode() != BuildNone {
+		t.Fatalf("repeat 'x': %v, want none", s.BuildMode())
+	}
+}
+
+// TestInputSelectionPersistsAcrossModeSwitches: unit selection is
+// independent of the placement mode — digits apply and persist across
+// wall/tower/demolish switches and across Esc (which cancels the mode
+// only).
+func TestInputSelectionPersistsAcrossModeSwitches(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetUnits([]int64{7, 8, 9})
+	s.Feed([]byte{'2'}) // select 8
+	s.Feed([]byte("b"))
+	s.Feed([]byte("t"))
+	s.Feed([]byte("x"))
+	if got := s.SelectedID(); got != 8 {
+		t.Fatalf("after mode switches: selected = %d, want 8", got)
+	}
+	// Esc in a build mode cancels the mode only; the selection is kept.
+	s.Feed([]byte{0x1b, 'w'})
+	if got := s.SelectedID(); got != 8 {
+		t.Errorf("after Esc: selected = %d, want 8", got)
+	}
+}
+
+// TestInputResetCursorRestoresFullState: a restart re-centers the cursor,
+// clears selection, build mode AND any pending Esc (the next chunk byte
+// behaves normally, no swallowed byte).
+func TestInputResetCursorRestoresFullState(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetUnits([]int64{7, 8})
+	s.Feed([]byte{'2'})
+	s.Feed([]byte("b"))
+	s.Feed([]byte("dddd"))
+	if s.escPending {
+		t.Fatal("setup: no Esc pending yet")
+	}
+	s.Feed([]byte{0x1b}) // arm pending
+	if !s.escPending {
+		t.Fatal("setup: pending Esc not armed")
+	}
+	s.ResetCursor()
+	if s.escPending {
+		t.Error("ResetCursor must clear a pending Esc")
+	}
+	if got := s.Cursor; got != (contract.Vec2{X: 5, Y: 2}) {
+		t.Errorf("cursor after ResetCursor = %+v, want center", got)
+	}
+	if got := s.SelectedID(); got != 0 {
+		t.Errorf("selection after ResetCursor = %d, want 0", got)
+	}
+	if got := s.BuildMode(); got != BuildNone {
+		t.Errorf("build mode after ResetCursor = %v, want none", got)
+	}
+	// A fresh chunk after the reset behaves normally (no swallowed byte).
+	s.Feed([]byte("d"))
+	if s.Cursor != (contract.Vec2{X: 6, Y: 2}) {
+		t.Errorf("cursor after reset + 'd' = %+v, want (6,2)", s.Cursor)
+	}
+}
+
+// TestInputGameOverWASDMovesCursorNoRestart: on the game-over screen,
+// WASD/cursor movement wins over the Story 4 restart rule — the cursor
+// keeps moving (Story 5's cursor hotkeys are not the restart signal), no
+// restart is requested and no command is emitted.
+func TestInputGameOverWASDMovesCursorNoRestart(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetGameOver(true)
+	cmds, restart := s.Feed([]byte("wa"))
+	if restart {
+		t.Error("WASD on game-over screen must not restart")
+	}
+	if len(cmds) != 0 {
+		t.Errorf("WASD on game-over screen emitted cmds %+v, want none", cmds)
+	}
+	if s.Cursor != (contract.Vec2{X: 4, Y: 1}) {
+		t.Errorf("cursor after WASD = %+v, want (4,1) (up+left)", s.Cursor)
+	}
+}
+
+// TestInputGameOverDigitDoesNotRestart pins CURRENT behavior pending the
+// lead's ruling (request S10-CLI-002): digits are consumed by the digit
+// branch — which is deliberately unguarded — so on the game-over screen
+// they select silently instead of restarting (the package-header doc says
+// "any printable byte or Enter restarts", which this pin contradicts;
+// the pin is a regression net, not a blessing, and the doc-vs-code
+// discrepancy is flagged to the lead).
+func TestInputGameOverDigitDoesNotRestart(t *testing.T) {
+	s := NewInputState(10, 5)
+	s.SetUnits([]int64{7, 8})
+	s.SetGameOver(true)
+	cmds, restart := s.Feed([]byte{'1'})
+	if restart {
+		t.Error("digit '1' on game-over screen must stay in the digit branch (no restart) — pending S10-CLI-002 ruling")
+	}
+	if got := s.SelectedID(); got != 7 {
+		t.Errorf("digit '1' on game-over screen: selected = %d, want 7 (observed behavior)", got)
+	}
+	if len(cmds) != 0 {
+		t.Errorf("digit '1' on game-over screen emitted cmds %+v", cmds)
+	}
+	// Digit 0 clears selection — also silent on the game-over screen.
+	s2 := NewInputState(10, 5)
+	s2.SetUnits([]int64{7})
+	s2.SetGameOver(true)
+	s2.Feed([]byte{'1'})
+	cmds2, restart2 := s2.Feed([]byte{'0'})
+	if restart2 {
+		t.Error("digit '0' on game-over screen must stay in the digit branch (no restart) — pending S10-CLI-002 ruling")
+	}
+	if got := s2.SelectedID(); got != 0 {
+		t.Errorf("digit '0' on game-over screen: selected = %d, want 0 (observed behavior)", got)
+	}
+	if len(cmds2) != 0 {
+		t.Errorf("digit '0' on game-over screen emitted cmds %+v", cmds2)
+	}
+}
