@@ -1,0 +1,4 @@
+[2026-12-16T21:42:21+00:00] fe4140ba task start: implement client build modes (wall/tower), renderer tower glyph, tests. Scope: client/ + cmd/client/
+[2026-12-16T21:42:38+00:00] reviewed client/input.go, renderer.go, color.go, cmd/client/main.go, tests, contract (CmdBuildTower exists), game handles both build cmds. Editing input.go next.
+[2026-12-16T21:43:23+00:00] edited client/input.go (BuildMode state+Feed), client/renderer.go ('T' glyph, colTower, BuildMode hint suffix), client/color.go (colTower 201), cmd/client/main.go (pass build mode, commandName build-tower). Next: renderer type doc + tests.
+[2026-12-16T21:45:09+00:00] COMMITTED 9dd19bf. gofmt clean, go vet clean, go test ./... green (client/cmd-client/game/txexpand ok), -race client green. Done.
