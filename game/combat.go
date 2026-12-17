@@ -138,8 +138,9 @@ func (w *World) applyTowerFire() {
 // kill. Story 5 calls it from applyUnitCombat (units.go) when auto-defend
 // damage drops a zombie to 0 HP; Story 6 calls it from applyTowerFire the
 // same way. The counter, the occupancy/stamp cleanup, the parallel
-// zombieHP slice and the entity-log tombstone all live here so new death
-// sources only have to decide WHEN something dies.
+// zombieHP slice, the entity-log tombstone and the Story 7 kill-bounty
+// credit all live here so new death sources only have to decide WHEN
+// something dies.
 func (w *World) killZombie(i int) {
 	x, y := int(w.pos[i].X), int(w.pos[i].Y)
 	oi := y*Width + x
@@ -165,4 +166,7 @@ func (w *World) killZombie(i int) {
 	w.zombieHP = append(w.zombieHP[:i], w.zombieHP[i+1:]...)
 	w.waves.aliveZombies--
 	w.kills++
+	// Story 7: every kill credits the kill-bounty pool. Unit and tower
+	// kills both pass through this hook, so both pay the same bounty.
+	w.resources += KillBounty
 }

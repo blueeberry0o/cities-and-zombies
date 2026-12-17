@@ -141,6 +141,10 @@ type World struct {
 	// kills counts zombie deaths. Story 5 increments it via World.killZombie
 	// (combat.go hook) when auto-defend damage drops a zombie to 0 HP.
 	kills int64
+	// resources is the Story 7 kill-bounty pool: it starts at 0 (no launch
+	// capital — the pool is earned exclusively by kills) and is credited
+	// by killZombie via KillBounty. Exposed as WorldSnapshot.Resources.
+	resources int64
 	// zombieIDs[i] is the entity ID of the zombie at pos[i] (parallel
 	// slices). killZombie keeps them in sync; Story 5 reads them when
 	// auto-defend kills zombies.
@@ -262,8 +266,10 @@ func (w *World) addZombie(x, y int) {
 }
 
 // placeWall implements the CmdBuild command: a wall cell may only replace
-// empty ground. Returns false when the placement is rejected (out of bounds
-// or occupied). Placement marks the flow field dirty.
+// empty ground. Returns false when the placement is rejected (out of bounds,
+// occupied, or the kill-bounty pool is short of contract.WallCost — Story 7).
+// Placement spends contract.WallCost immediately, marks the flow field
+// dirty, and is a silent no-op when rejected (same pattern as removeStructure).
 func (w *World) placeWall(x, y int) bool {
 	if x < 0 || x >= Width || y < 0 || y >= Height {
 		return false
@@ -272,6 +278,10 @@ func (w *World) placeWall(x, y int) bool {
 	if w.cells[i].Kind != contract.KindEmpty {
 		return false
 	}
+	if w.resources < contract.WallCost {
+		return false
+	}
+	w.resources -= contract.WallCost
 	w.cells[i].Kind = contract.KindWall
 	w.cells[i].WallHP = WallHP
 	w.dirty = true
@@ -280,10 +290,12 @@ func (w *World) placeWall(x, y int) bool {
 
 // placeTower implements the CmdBuildTower command: a tower cell may only
 // replace empty ground (same validation as placeWall). Returns false when
-// the placement is rejected (out of bounds or occupied). The structure HP
-// lives in the CellState.WallHP field (shared with walls); placement marks
-// the flow field dirty so the next tick's pathing treats the tower as
-// blocking.
+// the placement is rejected (out of bounds, occupied, or the kill-bounty
+// pool is short of contract.TowerCost — Story 7). The structure HP lives in
+// the CellState.WallHP field (shared with walls); placement marks the flow
+// field dirty so the next tick's pathing treats the tower as blocking.
+// Placement spends contract.TowerCost immediately and is a silent no-op
+// when rejected (same pattern as removeStructure).
 func (w *World) placeTower(x, y int) bool {
 	if x < 0 || x >= Width || y < 0 || y >= Height {
 		return false
@@ -292,6 +304,10 @@ func (w *World) placeTower(x, y int) bool {
 	if w.cells[i].Kind != contract.KindEmpty {
 		return false
 	}
+	if w.resources < contract.TowerCost {
+		return false
+	}
+	w.resources -= contract.TowerCost
 	w.cells[i].Kind = contract.KindTower
 	w.cells[i].WallHP = TowerHP
 	w.dirty = true
@@ -311,6 +327,8 @@ func (w *World) isBlocking(i int) bool {
 // the next tick re-paths (same rule as a structure being chewed away).
 // Only wall/tower cells are removable: city cells (and any other cell —
 // empty ground, zombies, units, unknown kinds) are untouched no-ops.
+// Demolish REFUNDS NOTHING (Story 7, documented choice): a structure is a
+// one-time purchase, so the spend stays spent and the pool is untouched.
 // Returns true when a structure was actually removed.
 func (w *World) removeStructure(x, y int) bool {
 	if x < 0 || x >= Width || y < 0 || y >= Height {
@@ -549,7 +567,7 @@ func (w *World) syncEntityViews() {
 // number of waves survived: waves fired so far (Story 8 will define the
 // full formula; Story 4 just tracks waves). Kills is the zombie-death
 // counter, incremented by killZombie (combat.go) when Story 5+ combat
-// kills zombies.
+// kills zombies. Resources is the Story 7 kill-bounty pool.
 func (w *World) snapshot() contract.WorldSnapshot {
 	return contract.WorldSnapshot{
 		Tick:         w.tick,
@@ -557,6 +575,7 @@ func (w *World) snapshot() contract.WorldSnapshot {
 		Height:       Height,
 		Cells:        w.cells,
 		Entities:     w.entities,
+		Resources:    w.resources,
 		Score:        w.waves.wave,
 		Wave:         w.waves.wave,
 		AliveZombies: w.waves.aliveZombies,

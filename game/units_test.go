@@ -22,8 +22,14 @@ var w0 *World
 
 // newTestWorld builds a world and registers it as w0 for the index-based
 // zombie lookup helper (zombieEntityOffset).
+//
+// Story 7: test worlds are funded with a generous kill-bounty pool so
+// placement-happy tests are never starved by the economy. Tests that need
+// exact pool control (insufficient funds, spend accounting) construct a
+// world via NewGame and fund it directly.
 func newTestWorld(seed int64) *World {
 	w0 = NewGame(seed)
+	w0.resources = 1_000_000
 	return w0
 }
 
@@ -201,6 +207,7 @@ func TestGroupMoveTo(t *testing.T) {
 // through a wall line stops on the far side of the barrier, never inside.
 func TestUnitsBlockedByWalls(t *testing.T) {
 	w := NewGame(3)
+	w.resources = 100_000 // Story 7: fund the wall line (31 walls)
 	w.DisableWaves()
 	// Vertical wall line at x=150, y in [60, 90]; destination beyond it.
 	for y := 60; y <= 90; y++ {
