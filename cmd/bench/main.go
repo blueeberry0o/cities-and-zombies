@@ -1,9 +1,9 @@
 // Command bench is the Story 9 headless/bench harness: it runs N games
 // headlessly (one World per goroutine, no renderer, no input, no real-time
 // clock in the sim path), reports ticks/sec across games (avg/min/max and
-// nearest-rank p50/p95, plus total wall time), and verifies determinism:
-// with the same seed (and same command stream) every game must produce the
-// same StateHasher final digest — the identical-final-state criterion.
+// nearest-rank p50/p95, plus total wall time), and verifies seed sensitivity:
+// game i runs with seed+i, so every game must produce a distinct
+// StateHasher final digest; same-seed convergence holds across runs.
 //
 // Usage: go run ./cmd/bench -games 100 -seed 42 [-wavegrowth 1.2 -waveinterval 100 -scoreweight 1.0 -max-ticks 500 -statehash]
 //
