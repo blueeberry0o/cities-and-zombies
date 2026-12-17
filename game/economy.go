@@ -15,9 +15,8 @@
 //     removeStructure/demolish (no cell change, no dirty mark, pool
 //     untouched, return false; commands carry no reject channel). The
 //     costs come from the contract (contract.WallCost / contract.TowerCost —
-//     the single source of truth the sim and client share; the values are
-//     provisional lead first guesses pending user playtest, see CHANGE in
-//     the lead request). The sim spends no undocumented prices.
+//     the single source of truth the sim and client share). The sim
+//     spends no undocumented prices.
 //   - Demolish refunds NOTHING (documented choice): a wall/tower is a
 //     one-time purchase. Removal (removeStructure) is pure cell-layer
 //     work — the cost stays spent, so misplaced structures are not free
@@ -34,17 +33,18 @@
 //     distinct targets, unitDamagePerTick = ZombieHP); a tower kills 1
 //     zombie per ceil(ZombieHP/TowerDamagePerTick) = 5 ticks (6 dmg vs
 //     30 HP, one target per tower per tick).
-//   - KillBounty = 10: the pool scales linearly with actual kills, so
-//     idle play accrues 0 no matter how large the wave — the only route
-//     to a late-game build is kill efficiency. Under the contract's
-//     provisional cost values (WallCost = 10, TowerCost = 25), a wall
-//     costs 1 kill and a tower 2.5 kills — early waves are trivially
-//     affordable but walls are too cheap to be strategic at late waves.
-//     A fuller derivation (wall = 5 kills, tower = 15 kills at bounty 10)
-//     is presented to the lead in the S7-SIM-001 request; if the lead
-//     keeps the provisional 10/25 costs, the consistent alternative is to
-//     re-derive the bounty so the same kill ratios hold (bounty 2).
-//   - These are deliberate first guesses; the user tunes after playtest.
+//   - KillBounty = 10 with the ruled contract costs (WallCost = 50,
+//     TowerCost = 150, lead-approved S7-SIM-001): a wall = 5 kills (early-
+//     wave affordable — ~5 kills of efficient play covers it, around
+//     wave 2–3), a tower = 15 kills (late-game requires kill efficiency —
+//     cumulative full-efficiency income through wave 10 = 32 kills × 10 =
+//     320, so two towers at 300 sit just under that umbrella). Income
+//     scales linearly with actual kills, so idle play accrues 0 no matter
+//     how large the wave — the only route to a late-game build is kill
+//     efficiency. Wall/tower ratio = 3:1, consistent with HP (10 vs 40)
+//     and tower DPS vs 0. A fuller derivation is in the S7-SIM-001
+//     request and the story/7 commit message; values are provisional —
+//     the user tunes after playtest.
 package game
 
 // KillBounty is the resource pool credited per zombie killed — auto-
