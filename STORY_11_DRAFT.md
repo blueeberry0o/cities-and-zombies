@@ -44,7 +44,7 @@
 **Encoding home:** Go encodes state → plane tensors; Python consumes tensors; schema versioned (row 71)  
 **Eval protocol:** DEFERRED to backlog (row 72) — persisting scores is not v1; eval protocol is expansion material once the pipeline works  
 **Action masking:** YES — mask illegal actions in the trainer (row 73); sim stays silent no-op; masking is trainer-side optimization, contra accepted (model may attempt masked actions at play time)  
-**Txlog hash:** OFF by default for training throughput (row 74) — ~6x slower when enabled (row 51); determinism still verified by digest check, per-tick chain is a validation tool not a training requirement
+**Txlog hash:** OFF by default for training throughput (row 74) — the per-tick -statehash fold is the 6x cost (row 51); the txlog hash chain (row 32) hashes the input line per command, not the full state, so it is primary-key cost and unnecessary for training. Divergence analysis artifact: command sequence + state snapshots at decision points (row 76) — richer than the hash chain, cheaper than the full transaction trace
 
 * * *
 
