@@ -18,7 +18,7 @@ Precision steps (the controlled-experiment protocol):
      model): max |w_half - w_fp32| <= 2**-11 * absmax(w) per tensor (fp16 has
      a 10-bit mantissa for normals; relative error <= 2**-11 for round-to-
      nearest) AND cmd/value logits within FP16_LOGITS_TOL (documented,
-     measured on the tiny config: 6.1e-05, tolerance 1e-3 = >16x margin).
+     measured on the tiny config: max weight diff 6.1e-05 / max logit diff 5.9e-05, tolerance 1e-3 (>8x margin on the logit path).
      FALLBACK on failure: keep fp32 — the step is an experiment, never an
      auto-promotion.
   3. NVFP4 — emulated 4-bit block quantization (this box has no NVFP4
@@ -29,7 +29,7 @@ Precision steps (the controlled-experiment protocol):
      path is gated behind `check_nvfp4_hardware()` with explicit
      "unavailable" handling — this module never claims hardware speedups it
      cannot measure. Gate: logits within NVFP4_LOGITS_TOL (documented,
-     measured on the tiny config: 6.0e-03, tolerance 0.05 = >8x margin).
+     measured on the tiny config: max logit diff 6.6e-03 (plane) / max weight diff 1.8e-02, tolerance 0.05 (>7x margin on the logit path).
      FALLBACK on failure: revert to fp16 weights — never bypass the gate.
 
 Emulated path mechanics (the honest v1):
@@ -65,8 +65,8 @@ NVFP4_MAX_CODE = 7      # signed 4-bit range [-7, 7] (asymmetric -8 unused)
 NVFP4_CODE_OFFSET = 7   # codes stored as uint8: code + 7 in [0, 14]
 
 # ---- Tolerances (documented; measured on the tiny config — see validate_inference)
-FP16_LOGITS_TOL = 1.0e-3    # fp16 step: max logit diff (measured 6.1e-05)
-NVFP4_LOGITS_TOL = 5.0e-2   # emulated NVFP4 step: max logit diff (measured 6.0e-03)
+FP16_LOGITS_TOL = 1.0e-3    # fp16 step: max logit diff (measured 5.9e-05, tiny config)
+NVFP4_LOGITS_TOL = 5.0e-2   # emulated NVFP4 step: max logit diff (measured 6.6e-03, tiny config)
 
 # ---- Hardware-capability gate for native NVFP4 (unchecked on this box) ------
 NVFP4_MIN_COMPUTE_CAPABILITY = (12, 0)  # Blackwell-class; anything lower fails the check
