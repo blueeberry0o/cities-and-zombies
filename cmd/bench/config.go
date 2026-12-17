@@ -40,7 +40,7 @@ func parseFlags(args []string, out io.Writer) (config, error) {
 	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
 	fs.SetOutput(out)
 	games := fs.Int("games", defaultGames, "number of games to run in parallel")
-	seed := fs.Int64("seed", defaultSeed, "seed for the simulation and the command stream (same seed + same stream = identical final state)")
+	seed := fs.Int64("seed", defaultSeed, "base seed for the simulation and the command stream; game i runs with seed+i")
 	waveGrowth := fs.Float64("wavegrowth", game.WaveGrowth, "wave-size growth base: Wave N spawns 1+floor(value^(N-1)) zombies (default "+fmt.Sprintf("%g", game.WaveGrowth)+")")
 	waveInterval := fs.Int64("waveinterval", game.WaveInterval, "ticks between waves: Wave N lands at tick N*value (default "+fmt.Sprintf("%d", game.WaveInterval)+")")
 	scoreWeight := fs.Float64("scoreweight", game.ScoreWeight, "score-formula scale; <=0 clamps to 0 (default "+fmt.Sprintf("%g", game.ScoreWeight)+")")

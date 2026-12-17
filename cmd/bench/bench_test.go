@@ -53,8 +53,8 @@ func TestDistinctDigests(t *testing.T) {
 // two in-process runs (this is the acceptance-criterion determinism check).
 func TestRunGameDeterminism(t *testing.T) {
 	cfg := config{games: 1, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 120, stateHash: true}
-	a := runGame(cfg)
-	b := runGame(cfg)
+	a := runGame(cfg, cfg.seed)
+	b := runGame(cfg, cfg.seed)
 	if a.digest != b.digest {
 		t.Errorf("same seed diverged: %s vs %s", a.digest, b.digest)
 	}
@@ -67,13 +67,13 @@ func TestRunGameDeterminism(t *testing.T) {
 
 	cfg2 := cfg
 	cfg2.seed = 43
-	c := runGame(cfg2)
+	c := runGame(cfg2, cfg2.seed)
 	if c.digest == a.digest {
 		t.Error("different seeds produced identical digests")
 	}
 }
 
-// runBench: a tiny 2-game run is deterministic and PASSES the check.
+// runBench: a tiny 2-game run PASSES the check (seed+i -> 2 distinct digests).
 func TestRunBenchDeterminism(t *testing.T) {
 	cfg := config{games: 2, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 80, stateHash: true}
 	outcome := runBench(cfg)
@@ -83,14 +83,14 @@ func TestRunBenchDeterminism(t *testing.T) {
 	if len(outcome.results) != 2 {
 		t.Errorf("results = %d, want 2", len(outcome.results))
 	}
-	if outcome.results[0].digest != outcome.results[1].digest {
-		t.Error("same-seed games produced different digests")
+	if outcome.results[0].digest == outcome.results[1].digest {
+		t.Error("seed+i games produced identical digests (want distinct)")
 	}
 	if outcome.totalTicks != outcome.results[0].ticks+outcome.results[1].ticks {
 		t.Error("totalTicks mismatch")
 	}
-	if len(outcome.distinct) != 1 {
-		t.Errorf("distinct = %d, want 1", len(outcome.distinct))
+	if len(outcome.distinct) != cfg.games {
+		t.Errorf("distinct = %d, want %d", len(outcome.distinct), cfg.games)
 	}
 }
 
@@ -158,7 +158,7 @@ func TestSummarizeRenders(t *testing.T) {
 // the stepped ticks only (not the full cap).
 func TestRunGameGameOverTermination(t *testing.T) {
 	cfg := config{games: 1, seed: 42, waveGrowth: 1.2, waveInterval: 100, scoreWeight: 1.0, maxTicks: 1500}
-	r := runGame(cfg)
+	r := runGame(cfg, cfg.seed)
 	if !r.gameOver {
 		t.Skip("seed 42 (this sim version) reached max-ticks instead of game-over; skip the game-over check")
 	}

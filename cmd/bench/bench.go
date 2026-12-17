@@ -43,12 +43,12 @@ type gameResult struct {
 // or the tick cap. Ticks stopped early are honest (the digest folds only
 // the ticks actually stepped). No clock touches the sim — time.Now is only
 // for the throughput measurement.
-func runGame(cfg config) gameResult {
-	w := game.NewGame(cfg.seed)
+func runGame(cfg config, seed int64) gameResult {
+	w := game.NewGame(seed)
 	w.SetWaveGrowth(cfg.waveGrowth)
 	w.SetWaveInterval(cfg.waveInterval)
 	w.SetScoreWeight(cfg.scoreWeight)
-	stream := game.NewCommandGen(cfg.seed)
+	stream := game.NewCommandGen(seed)
 	// The state-hash fold is opt-in (user request 2026-12-17): OFF by default
 	// so the bench measures raw sim speed, matching a non-debug interactive
 	// session. -statehash enables per-tick folding + the DETERMINISM check.
@@ -113,7 +113,7 @@ func runBench(cfg config) benchOutcome {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			results[i] = runGame(cfg)
+			results[i] = runGame(cfg, cfg.seed+int64(i))
 		}(i)
 	}
 	wg.Wait()
@@ -136,7 +136,7 @@ func runBench(cfg config) benchOutcome {
 		avgTicks:      float64(totalTicks) / float64(cfg.games),
 		stats:         stats,
 		distinct:      distinct,
-		determinismOk: len(distinct) == 1,
+		determinismOk: !cfg.stateHash || len(distinct) == cfg.games,
 	}
 }
 
