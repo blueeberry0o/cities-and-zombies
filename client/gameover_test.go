@@ -22,8 +22,8 @@ func gameOverFixture(t *testing.T) (contract.WorldSnapshot, hudSnapshot) {
 	return statusFor(snapshot(10, 5, 0, 0, 1, 1), h), h
 }
 
-// TestStatusLineCarriesStory4Fields asserts the Story 4 status line
-// carries CityHP/CityMaxHP/Score/Wave (and tick/alive) from a fake
+// TestStatusLineCarriesStory4Fields asserts the Story 4/7 status line
+// carries CityHP/CityMaxHP/Score/Wave (and tick/alive/resources) from a fake
 // snapshot, in both color modes — the HUD requirement, headless.
 func TestStatusLineCarriesStory4Fields(t *testing.T) {
 	for _, color := range []bool{true, false} {

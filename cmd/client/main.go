@@ -90,6 +90,13 @@ func main() {
 	r := client.NewANSI(os.Stdout)
 	r.Size = client.ProbeTerminalSize(os.Stdout) // zero on non-TTY: draw full grid
 	r.Debug = *debugFlag                         // verification line: decided once at startup
+	// Story 7 (kill-bounty economy): the build-cost map is injected from
+	// the contract's constants (the single source of truth for build
+	// spend, per the lead's S7-CLI-001 ruling — do not hardcode values
+	// here). The client presentation layer stays game-free; the wiring
+	// layer (this file) reads the constants and hands plain data to the
+	// renderer. Demolish is not a paid build, so it carries no cost.
+	r.BuildCosts = buildCosts()
 
 	w := game.NewGame(seed)
 	w.SetWaveGrowth(*waveGrowthFlag)
@@ -177,6 +184,19 @@ func unitIDsInOrder(snap contract.WorldSnapshot) []int64 {
 		}
 	}
 	return ids
+}
+
+// buildCosts returns the Story 7 build-cost map the renderer injects:
+// one entry per paid build mode, read live from the contract's constants
+// (the single source of truth for build spend; do not hardcode values
+// here — balance tuning goes through the lead's request cycle). Demolish
+// is not a paid build, so it carries no entry — the renderer shows the
+// bare demolish suffix with no cost.
+func buildCosts() map[client.BuildMode]int64 {
+	return map[client.BuildMode]int64{
+		client.BuildWall:  contract.WallCost,
+		client.BuildTower: contract.TowerCost,
+	}
 }
 
 // findUnitPos returns the grid position of unit id, if present.

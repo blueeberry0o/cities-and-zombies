@@ -90,11 +90,13 @@ func gridAndStatusLines(frame string) (grid []string, status string) {
 	return lines[:len(lines)-2], lines[len(lines)-2]
 }
 
-// hudSnapshot carries the Story 4 HUD fields in fixture form: tick, wave,
-// alive zombies, city HP/max, score, kills, and the GameOver flag.
+// hudSnapshot carries the Story 4 HUD fields plus the Story 7 resource
+// pool in fixture form: tick, wave, alive zombies, city HP/max, resource
+// pool, score, kills, and the GameOver flag.
 type hudSnapshot struct {
 	tick, wave, alive int64
 	cityHP, cityMaxHP int64
+	res               int64
 	score, kills      int64
 	gameOver          bool
 }
@@ -107,17 +109,18 @@ func statusFor(s contract.WorldSnapshot, h hudSnapshot) contract.WorldSnapshot {
 	s.AliveZombies = h.alive
 	s.CityHP = h.cityHP
 	s.CityMaxHP = h.cityMaxHP
+	s.Resources = h.res
 	s.Score = h.score
 	s.Kills = h.kills
 	s.GameOver = h.gameOver
 	return s
 }
 
-// wantStatusLine is the Story 4 status line for a HUD fixture: plain text
+// wantStatusLine is the Story 4/7 status line for a HUD fixture: plain text
 // trailing the grid, identical in both color modes.
 func wantStatusLine(h hudSnapshot) string {
-	return fmt.Sprintf("tick %d | wave %d | alive %d | city %d/%d | score %d",
-		h.tick, h.wave, h.alive, h.cityHP, h.cityMaxHP, h.score)
+	return fmt.Sprintf("tick %d | wave %d | alive %d | city %d/%d | res %d | score %d",
+		h.tick, h.wave, h.alive, h.cityHP, h.cityMaxHP, h.res, h.score)
 }
 
 // newColorRenderer returns a renderer in forced color mode. Detection is
@@ -536,8 +539,8 @@ func TestNoColorModeHonorsNoColorEnv(t *testing.T) {
 	}
 }
 
-// TestStatusLineBothModes asserts the Story 4 status line ("tick %d |
-// wave %d | alive %d | city %d/%d | score %d") is present, plain text,
+// TestStatusLineBothModes asserts the Story 4/7 status line ("tick %d |
+// wave %d | alive %d | city %d/%d | res %d | score %d") is present, plain text,
 // with the exact numbers from the snapshot, in BOTH color and no-color
 // modes, and that it is the frame's last HUD line (extra output below the
 // grid, not a grid row).
