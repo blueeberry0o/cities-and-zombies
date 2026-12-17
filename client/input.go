@@ -189,7 +189,9 @@ func (s *InputState) selectDigit(b byte) {
 // logic, pure and table-testable:
 //
 //   - digits '0'-'4' pick the selection (0 = group, n = n-th unit); they
-//     keep working inside build modes (unit selection is independent).
+//     keep working inside build modes (unit selection is independent). On
+//     the game-over screen they are the Story 4 restart signal like any
+//     other printable byte (lead ruling, Story 10 S10-CLI-002).
 //   - WASD / arrows move the target cursor (clamped to the grid).
 //   - 'b' / 't' toggle wall- / tower-build mode (pressing the same key
 //     again cancels back to none; the other key switches modes).
@@ -242,7 +244,7 @@ func (s *InputState) Feed(chunk []byte) (cmds []contract.Command, restart bool) 
 			continue
 		}
 		switch {
-		case b >= '0' && b <= '4':
+		case b >= '0' && b <= '4' && !s.gameOver:
 			s.selectDigit(b)
 		case b == 'b' && !s.gameOver:
 			s.toggleBuildMode(BuildWall)
