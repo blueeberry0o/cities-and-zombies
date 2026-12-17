@@ -233,7 +233,7 @@
 ### Tasks
 - [x] [SIM] Score formula + constants — game/score.go (ScorePerWave=100, ScorePerKill=10, ScoreAliveBonus=250, ScoreWeight=1.0 tunable; derivation in code + DESIGN row 46)
 - [x] [CLIENT] Score display + run history (last 10) — FINAL SCORE banner line + history line on game-over screen (client/history.go)
-- [ ] [OVERVIEW] Playtest: "do I want to play again?" ← THE SWEET SPOT TEST — PENDING-USER (user away; not blocking)
+- [x] [OVERVIEW] Playtest: "do you want to play again?" ← THE SWEET SPOT TEST — CONFIRMED 2026-12-17 (user tested the v0.8.0 state: "alright story 8 is fine")
 
 ---
 
@@ -268,12 +268,12 @@
 **So that** future changes (expansions, balance tuning, AI player) can be made with confidence
 
 **Acceptance criteria:**
-- [ ] Sim invariants covered at unit level (pathing/siege/occupancy, wave curve, economy, score, determinism)
-- [ ] Client invariants covered at unit level (input state machine, renderer color/NO_COLOR paths, run history, txlog)
-- [ ] Full-game integration scenarios drive the contract seam end-to-end (scripted commands → expected outcomes, incl. game-over + restart)
-- [ ] Txlog → txexpand replay round-trip covered end-to-end
-- [ ] Pre-existing flake TestMovementBudget1k stabilized or its threshold documented with rationale
-- [ ] gofmt/vet/test green; TEST-ONLY by default — production behavior changes require a request-cycle ruling
+- [x] Sim invariants covered at unit level (pathing/siege/occupancy, wave curve, economy, score, determinism) — S10-SIM: 5 new game/*_hardening_test.go files + path_test.go rewrite, all green
+- [x] Client invariants covered at unit level (input state machine, renderer color/NO_COLOR paths, run history, txlog) — S10-CLI: 63 new/extended tests, client/ coverage 98.3%
+- [x] Full-game integration scenarios drive the contract seam end-to-end (scripted commands → expected outcomes, incl. game-over + restart) — S10-INT: integration/ package, 12 tests (no-input/defense/build/restart scenarios)
+- [x] Txlog → txexpand replay round-trip covered end-to-end — S10-INT: build+exec round-trip with tamper negative control
+- [x] Pre-existing flake TestMovementBudget1k stabilized or its threshold documented with rationale — stabilized: best-of-3 fresh-world sampling, 2ms/tick ceiling, -short skip, alloc guard retained (DESIGN row 50)
+- [x] gofmt/vet/test green; TEST-ONLY by default — production behavior changes require a request-cycle ruling — 4 requests (S10-CLI-001/002/003, S10-SIM-001) ruled via cycle on main 935e384/c5d2154
 
 **Dependencies:** Stories 0–9 (all complete at tag v0.9.0)
 **Expansion boundary:** no new production features; no AI-player scenarios (expansion material)
