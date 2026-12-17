@@ -801,9 +801,9 @@ func TestCursorOverlayEmptyCellColorMode(t *testing.T) {
 }
 
 // TestCursorOverlayOnZombieCellNoColor: the cursor on a zombie cell
-// renders a reverse-video overlay of the cell's base glyph (the
-// stack-depth digit path is exercised separately by the no-color
-// stack-depth fixture).
+// inverts the cell's OWN content — the stack-depth digit ('1' for a lone
+// zombie), not a marker glyph. (S10-CLI-003 ruling: both the cursor and
+// non-cursor no-color paths draw the same monoGlyph.)
 func TestCursorOverlayOnZombieCellNoColor(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	s := snapshotWithZombies(10, 5, 0, 0, 0, 0, []contract.Vec2{{X: 2, Y: 2}})
@@ -818,13 +818,10 @@ func TestCursorOverlayOnZombieCellNoColor(t *testing.T) {
 		t.Fatalf("Render: %v", err)
 	}
 	frame := out.String()
-	// OBSERVED BEHAVIOR (pinned): the cursor on a zombie cell inverts the
-	// base glyph 'z' — the stack-depth digit ('1'..) applies only to the
-	// non-cursor path, NOT the cursor path. This pins the current behavior
-	// pending the lead's ruling on whether the overlay should invert the
-	// stack digit instead (request S10-CLI-003).
-	if !strings.Contains(frame, "\x1b[7mz\x1b[0m") {
-		t.Errorf("zombie cursor overlay must be reverse-video of the base glyph 'z' (observed): %q", frame)
+	// The cursor overlay reverse-video wraps the depth digit itself —
+	// identical to whatever the non-cursor path draws at that cell.
+	if !strings.Contains(frame, "\x1b[7m1\x1b[0m") {
+		t.Errorf("zombie cursor overlay must be reverse-video of the depth digit (S10-CLI-003): %q", frame)
 	}
 	if n := strings.Count(frame, "+"); n != 0 {
 		t.Errorf("stray '+' glyphs = %d, want 0", n)

@@ -8,6 +8,7 @@ import (
 
 	"citiesandzombies/client"
 	"citiesandzombies/contract"
+	"citiesandzombies/game"
 )
 
 // TestTxLogNamePrefix: the transaction log base name gains a
@@ -96,6 +97,29 @@ func TestDefaultSeedPinned(t *testing.T) {
 func TestFrameIntervalPinned(t *testing.T) {
 	if frameInterval != (100 * time.Millisecond) {
 		t.Errorf("frameInterval = %v, want 100ms (10 fps)", frameInterval)
+	}
+}
+
+// TestFlagDefaultsPinned pins the package-level flag defaults (S10-CLI-001:
+// extracted so the values are testable without executing main()). The
+// game-curve defaults are pinned against the game package's constants —
+// the single source of truth — while the txlog/debug defaults are pinned
+// as shipped literals.
+func TestFlagDefaultsPinned(t *testing.T) {
+	if defaultTxlogPath != "cnz-tx.log" {
+		t.Errorf("defaultTxlogPath = %q, want cnz-tx.log", defaultTxlogPath)
+	}
+	if defaultDebug != false {
+		t.Errorf("defaultDebug = %v, want false", defaultDebug)
+	}
+	if defaultWaveGrowth != game.WaveGrowth {
+		t.Errorf("defaultWaveGrowth = %v, want game.WaveGrowth (%v)", defaultWaveGrowth, game.WaveGrowth)
+	}
+	if defaultWaveInterval != game.WaveInterval {
+		t.Errorf("defaultWaveInterval = %v, want game.WaveInterval (%v)", defaultWaveInterval, game.WaveInterval)
+	}
+	if defaultScoreWeight != game.ScoreWeight {
+		t.Errorf("defaultScoreWeight = %v, want game.ScoreWeight (%v)", defaultScoreWeight, game.ScoreWeight)
 	}
 }
 

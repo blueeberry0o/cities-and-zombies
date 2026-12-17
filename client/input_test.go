@@ -1203,40 +1203,74 @@ func TestInputGameOverWASDMovesCursorNoRestart(t *testing.T) {
 	}
 }
 
-// TestInputGameOverDigitDoesNotRestart pins CURRENT behavior pending the
-// lead's ruling (request S10-CLI-002): digits are consumed by the digit
-// branch — which is deliberately unguarded — so on the game-over screen
-// they select silently instead of restarting (the package-header doc says
-// "any printable byte or Enter restarts", which this pin contradicts;
-// the pin is a regression net, not a blessing, and the doc-vs-code
-// discrepancy is flagged to the lead).
-func TestInputGameOverDigitDoesNotRestart(t *testing.T) {
+// TestInputGameOverDigitRestarts pins the lead-approved behavior
+// (S10-CLI-002): on the game-over screen digits are the Story 4 restart
+// signal like any other printable byte — they fall through the digit
+// branch to the restart catch-all, they do NOT silently select, and they
+// emit no commands. During play digits still select (pinned by the digit
+// selection tests).
+func TestInputGameOverDigitRestarts(t *testing.T) {
 	s := NewInputState(10, 5)
 	s.SetUnits([]int64{7, 8})
 	s.SetGameOver(true)
 	cmds, restart := s.Feed([]byte{'1'})
-	if restart {
-		t.Error("digit '1' on game-over screen must stay in the digit branch (no restart) — pending S10-CLI-002 ruling")
-	}
-	if got := s.SelectedID(); got != 7 {
-		t.Errorf("digit '1' on game-over screen: selected = %d, want 7 (observed behavior)", got)
+	if !restart {
+		t.Error("digit '1' on game-over screen must restart (Story 4 rule, S10-CLI-002)")
 	}
 	if len(cmds) != 0 {
-		t.Errorf("digit '1' on game-over screen emitted cmds %+v", cmds)
+		t.Errorf("digit '1' on game-over screen emitted cmds %+v, want none", cmds)
 	}
-	// Digit 0 clears selection — also silent on the game-over screen.
+	// The digit must NOT select the unit — it only signals a restart.
+	if got := s.SelectedID(); got != 0 {
+		t.Errorf("digit '1' on game-over screen changed selection: %d, want 0", got)
+	}
+	// Digit 0 — same rule: the restart signal, no selection change.
 	s2 := NewInputState(10, 5)
 	s2.SetUnits([]int64{7})
 	s2.SetGameOver(true)
-	s2.Feed([]byte{'1'})
 	cmds2, restart2 := s2.Feed([]byte{'0'})
-	if restart2 {
-		t.Error("digit '0' on game-over screen must stay in the digit branch (no restart) — pending S10-CLI-002 ruling")
-	}
-	if got := s2.SelectedID(); got != 0 {
-		t.Errorf("digit '0' on game-over screen: selected = %d, want 0 (observed behavior)", got)
+	if !restart2 {
+		t.Error("digit '0' on game-over screen must restart (Story 4 rule, S10-CLI-002)")
 	}
 	if len(cmds2) != 0 {
-		t.Errorf("digit '0' on game-over screen emitted cmds %+v", cmds2)
+		t.Errorf("digit '0' on game-over screen emitted cmds %+v, want none", cmds2)
+	}
+	if got := s2.SelectedID(); got != 0 {
+		t.Errorf("digit '0' on game-over screen changed selection: %d, want 0", got)
+	}
+}
+
+// TestInputGameOverMixedChunkRestartsOnce: a chunk mixing a cursor move
+// and a digit — the WASD moves the cursor, the digit requests a restart —
+// pins that both actions apply in one frame and the restart flag is
+// additive (not clobbered by the cursor move).
+func TestInputGameOverMixedChunkRestartsOnce(t *testing.T) {
+	// Cursor move first, then the digit: the move still lands and the
+	// restart request is additive.
+	s := NewInputState(10, 5)
+	s.SetGameOver(true)
+	cmds, restart := s.Feed([]byte("d1"))
+	if !restart {
+		t.Error("mixed chunk on game-over must restart (digit)")
+	}
+	if len(cmds) != 0 {
+		t.Errorf("mixed chunk on game-over emitted cmds %+v, want none", cmds)
+	}
+	if s.Cursor != (contract.Vec2{X: 6, Y: 2}) {
+		t.Errorf("cursor after 'd1' = %+v, want (6,2)", s.Cursor)
+	}
+	// The digit first, then the cursor move: both actions still apply.
+	s2 := NewInputState(10, 5)
+	s2.SetUnits([]int64{7})
+	s2.SetGameOver(true)
+	cmds2, restart2 := s2.Feed([]byte("1d"))
+	if !restart2 {
+		t.Error("mixed chunk on game-over must restart (digit)")
+	}
+	if len(cmds2) != 0 {
+		t.Errorf("mixed chunk on game-over emitted cmds %+v, want none", cmds2)
+	}
+	if s2.Cursor != (contract.Vec2{X: 6, Y: 2}) {
+		t.Errorf("cursor after '1d' = %+v, want (6,2) (the cursor move still lands)", s2.Cursor)
 	}
 }
