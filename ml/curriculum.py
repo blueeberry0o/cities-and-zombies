@@ -19,16 +19,28 @@ lower wave growth + longer interval + a LARGER starting army (a well-defended
 city is an easier episode) all ease the episode early; both ease-to-shipped
 axes then ramp toward the shipped values as the policy stabilizes.
 
-Schedule shape (my call, flagged to lead for review):
+Schedule shape (lead-approved 2026-12-17, ruling on 3bad48e):
 
   unit_count: 8 (full defender ring) -> 4 (shipped default)
 
 `config.unit_count` / `params_for(progress)` / `shipped_defaults()` all carry it.
 The farm applies the dict via its per-episode EpisodeParams.Configure closure
 (game/episode.go): func(w *game.World) { w.SetWaveGrowth(g); w.SetWaveInterval(i);
-w.SetNumUnits(n) }. How the schedule is DELIVERED to the farm (CLI flag vs
-control-plane message vs farm-side computed ramp) is unresolved for Wave 5 and
-is an open flag for the lead — no message shape is invented here.
+w.SetNumUnits(n) }.
+
+Delivery (planned, T16 — deferred to backlog; DO NOT wire in Wave 3/5 v1):
+the intended T16 mechanism is a control-plane "params" message from the
+trainer (source of truth) to the farm, which resolves the per-episode
+values and applies them through EpisodeParams.Configure per episode. For
+v1 integration the farm runs on static startup flags
+(-wavegrowth/-waveinterval/-numunits); this schedule module is the single
+source of truth for the ramp and is NOT wired to the farm yet. The message
+shape is deliberately NOT defined here — the frozen protocol
+(STORY_11_PROTOCOL.md / §3a) is authoritative and this module must not
+invent a message into it; T16 will define it separately.
+`configure_params(progress)` / `params.as_configure_params()`
+(shape: {wave_growth, wave_interval, num_units}) are the stable API
+surface T16 will consume.
 """
 
 from __future__ import annotations
