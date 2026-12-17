@@ -112,6 +112,12 @@ With 128k context:
 Each wave fits comfortably in 128k. Cross-wave dependencies are explicit (shapes → boundary → trainer → quantization → integration).
 
 ## Resume backlog (paused per user directive 2026-12-17 — needs CUDA-enabled system)
+### Milestone ordering (user decision 2026-12-17)
+
+- Phase 1 (RTX 4090 24GB box, docker/podman + CUDA): train fp32 first (row 64 — stable gradients, standard PPO tooling); fp16/bf16 autocast only if throughput becomes the bottleneck (row 66). No quantization experiments yet.
+- Milestone definition (gate for Phase 2): end-to-end pipeline functional (farm <-> trainer over stdio), freeze/resume lossless, same-seed cross-process determinism (T18-T22), PPO convergence sanity (T23 — score improves over N updates), masking correctness (T24), export round-trip (T25).
+- Phase 2 (after milestone): quantization details — fp8/bf8 path on Ada, NVFP4 emulated validation (T26), real NVFP4 only on the Blackwell box.
+
 
 - Wave 5 integration T18-T26 (all owners) — paused.
 - FARM: actions-envelope parser conformance to protocol §3b (flat env_id/target_x/target_y, no batch_seq) — farm<->trainer non-skip actions non-functional until fixed (FARM escalation, ruled: trainer shape canonical, DESIGN row 80).
