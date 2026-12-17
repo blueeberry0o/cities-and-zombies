@@ -15,8 +15,9 @@ Modules (landed so far):
   model       — ~20M-param medium CNN (AlphaZero-style), configurable
   ppo         — PPO trainer (T9): rollout, GAE, clipped-surrogate update
   masking     — action masking (T10): illegal-action masking
+  curriculum  — PARAM-based curriculum (T11): -wavegrowth/-waveinterval ramp
 
-Planned (later tasks): curriculum (T11), export (T12), divergence (T13),
+Planned (later tasks): export (T12), divergence (T13),
 protocol consumer (control-plane client + data-plane reader).
 """
 
