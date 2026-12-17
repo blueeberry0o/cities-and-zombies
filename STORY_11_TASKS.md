@@ -50,9 +50,9 @@
 
 ### Phase 4: Quantization path (fp32 → fp16 → NVFP4)
 
-**T14 [TRAINER]**: Quantization path — fp32 train → validate convergence → quantize to NVFP4 → deploy for full-size episodes (rows 65-66). NVFP4 inference 1.5-3.0x faster than fp16, but NVFP4 training uncharted for PPO. Incremental path with known fallback.
+**T14 — DONE, merged ea9853d**: Quantization path — fp32 train → validate convergence → quantize to NVFP4 → deploy for full-size episodes (rows 65-66). NVFP4 inference 1.5-3.0x faster than fp16, but NVFP4 training uncharted for PPO. Incremental path with known fallback.
 
-**T15 [TRAINER]**: Precision progression — fp32 → fp16 → NVFP4, incremental risk-taking (row 66). Each step controlled experiment with known fallback.
+**T15 — DONE, merged ea9853d**: Precision progression — fp32 → fp16 → NVFP4, incremental risk-taking (row 66). Each step controlled experiment with known fallback.
 
 **Dependency**: T14-T15 depend on T9 (PPO trainer must exist). Sequential: fp32 first, then fp16, then NVFP4.
 
@@ -66,23 +66,23 @@
 
 ### Phase 6: Integration tests
 
-**T18 [GO]**: Cross-process episode reproducibility — same seed → same digest across processes. Extend cmd/bench digest checks to cover farm ↔ trainer boundary.
+**T18 — PAUSED (needs CUDA system; user directive 2026-12-17)**: Cross-process episode reproducibility — same seed → same digest across processes. Extend cmd/bench digest checks to cover farm ↔ trainer boundary.
 
-**T19 [GO]**: Freeze losslessness — freeze/resume → identical outcome. Test that frozen = no game time elapses, nothing lost (row 68).
+**T19 — PAUSED (needs CUDA system; user directive 2026-12-17)**: Freeze losslessness — freeze/resume → identical outcome. Test that frozen = no game time elapses, nothing lost (row 68).
 
-**T20 [GO]**: Schema-version pinning — checkpoints record schema version. Test that old checkpoints fail loudly on schema mismatch.
+**T20 — PAUSED (needs CUDA system; user directive 2026-12-17)**: Schema-version pinning — checkpoints record schema version. Test that old checkpoints fail loudly on schema mismatch.
 
-**T21 [FARM]**: Batch assembly correctness — batch=64 observations match individual episode observations. Test that batching doesn't corrupt state.
+**T21 — PAUSED (needs CUDA system; user directive 2026-12-17)**: Batch assembly correctness — batch=64 observations match individual episode observations. Test that batching doesn't corrupt state.
 
-**T22 [FARM]**: Freeze backpressure under load — trainer buffer full → freeze → trainer catches up → unfreeze → no state loss. Test under synthetic load.
+**T22 — PAUSED (needs CUDA system; user directive 2026-12-17)**: Freeze backpressure under load — trainer buffer full → freeze → trainer catches up → unfreeze → no state loss. Test under synthetic load.
 
-**T23 [TRAINER]**: PPO convergence — small-grid curriculum episodes, verify PPO learns (score improves over N updates). Not a hard acceptance criterion, but a sanity check.
+**T23 — PAUSED (needs CUDA system; user directive 2026-12-17)**: PPO convergence — small-grid curriculum episodes, verify PPO learns (score improves over N updates). Not a hard acceptance criterion, but a sanity check.
 
-**T24 [TRAINER]**: Action masking correctness — masked actions never selected during training. Test that masking reduces action space correctly.
+**T24 — PAUSED (needs CUDA system; user directive 2026-12-17)**: Action masking correctness — masked actions never selected during training. Test that masking reduces action space correctly.
 
-**T25 [TRAINER]**: Export format round-trip — export → import → identical tensors. Test npz/safetensors/arrow formats.
+**T25 — PAUSED (needs CUDA system; user directive 2026-12-17)**: Export format round-trip — export → import → identical tensors. Test npz/safetensors/arrow formats.
 
-**T26 [TRAINER]**: Quantization validation — fp32 → NVFP4 → verify inference output matches fp32 within tolerance. Test that quantization doesn't break policy.
+**T26 — PAUSED (needs CUDA system; user directive 2026-12-17)**: Quantization validation — fp32 → NVFP4 → verify inference output matches fp32 within tolerance. Test that quantization doesn't break policy.
 
 **Dependency**: T18-T26 depend on all previous tasks (integration tests come last). Can run in parallel across owners.
 
