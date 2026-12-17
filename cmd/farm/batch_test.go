@@ -138,7 +138,7 @@ func TestBatchMatchesIndividualEpisodes(t *testing.T) {
 		// Compute the same actions the trainer would (from the ring), push them
 		// to the farm, and apply the identical actions to the references.
 		actions := actionsFor(b, ring, policy)
-		io.push(Actions{BatchSeq: int64(batchNum + 1), Actions: actions})
+		io.push(Actions{Type: MsgActions, Actions: actions})
 		for i, envID := range b.EnvIDs {
 			ref := refs[envID]
 			act := actionToGame(actions[i])

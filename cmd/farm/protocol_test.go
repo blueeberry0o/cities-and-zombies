@@ -21,8 +21,9 @@ func TestActionToGameRoundTrip(t *testing.T) {
 	if a := actionToGame(ActionMsg{Cmd: 0}); a.Cmd != game.ActionSkip {
 		t.Fatalf("ActionSkip → cmd = %v, want ActionSkip", a.Cmd)
 	}
-	// move-to with a target
-	mv := ActionMsg{Cmd: 1, Target: &CellTarget{X: 11, Y: 22}}
+	// move-to with a target (§3b flat shape)
+	tx, ty := 11, 22
+	mv := ActionMsg{EnvID: 0, Cmd: 1, TargetX: &tx, TargetY: &ty}
 	a := actionToGame(mv)
 	if a.Cmd != game.ActionMoveTo {
 		t.Fatalf("cmd = %v, want ActionMoveTo", a.Cmd)
@@ -45,7 +46,8 @@ func TestActionToGameRoundTrip(t *testing.T) {
 		t.Fatalf("cmd=-1 → cmd = %v, want ActionSkip", a.Cmd)
 	}
 	// skip with a target: target ignored
-	if a := actionToGame(ActionMsg{Cmd: 0, Target: &CellTarget{X: 1, Y: 2}}); a.Cmd != game.ActionSkip {
+	sx, sy := 1, 2
+	if a := actionToGame(ActionMsg{EnvID: 3, Cmd: 0, TargetX: &sx, TargetY: &sy}); a.Cmd != game.ActionSkip {
 		t.Fatalf("skip with target → cmd = %v, want ActionSkip", a.Cmd)
 	}
 }
@@ -56,7 +58,7 @@ func TestParseControlMessage(t *testing.T) {
 		line string
 		want any
 	}{
-		{"actions", `{"type":"actions","batch_seq":3,"actions":[{"cmd":1,"target":{"x":5,"y":6}},{"cmd":0,"target":null}]}`, nil},
+		{"actions", `{"type":"actions","actions":[{"env_id":0,"cmd":1,"target_x":5,"target_y":6},{"env_id":1,"cmd":0,"target_x":null,"target_y":null}]}`, nil},
 		{"freeze", `{"type":"freeze"}`, FreezeMsg{}},
 		{"unfreeze", `{"type":"unfreeze"}`, UnfreezeMsg{}},
 		{"shutdown", `{"type":"shutdown","reason":"done"}`, nil},
@@ -73,14 +75,21 @@ func TestParseControlMessage(t *testing.T) {
 				if !ok {
 					t.Fatalf("got type %T, want Actions", got)
 				}
-				if m.BatchSeq != 3 || len(m.Actions) != 2 {
-					t.Fatalf("got %+v, want seq=3 actions=2", m)
+				if len(m.Actions) != 2 {
+					t.Fatalf("got %+v, want 2 actions", m)
 				}
-				if m.Actions[0].Target == nil || m.Actions[0].Target.X != 5 || m.Actions[0].Target.Y != 6 {
-					t.Fatalf("actions[0].target = %+v, want {5 6}", m.Actions[0].Target)
+				if m.Actions[0].EnvID != 0 || m.Actions[0].Cmd != 1 {
+					t.Fatalf("actions[0] = %+v, want {env_id:0 cmd:1}", m.Actions[0])
 				}
-				if m.Actions[1].Target != nil {
-					t.Fatalf("actions[1].target = %+v, want nil", m.Actions[1].Target)
+				if m.Actions[0].TargetX == nil || *m.Actions[0].TargetX != 5 ||
+					m.Actions[0].TargetY == nil || *m.Actions[0].TargetY != 6 {
+					t.Fatalf("actions[0] target = (%v,%v), want (5,6)", m.Actions[0].TargetX, m.Actions[0].TargetY)
+				}
+				if m.Actions[1].EnvID != 1 || m.Actions[1].Cmd != 0 {
+					t.Fatalf("actions[1] = %+v, want {env_id:1 cmd:0}", m.Actions[1])
+				}
+				if m.Actions[1].TargetX != nil || m.Actions[1].TargetY != nil {
+					t.Fatalf("actions[1] target = (%v,%v), want (nil,nil)", m.Actions[1].TargetX, m.Actions[1].TargetY)
 				}
 			case "freeze":
 				m, ok := got.(FreezeMsg)
@@ -99,6 +108,41 @@ func TestParseControlMessage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestParseControlMessageRejectsMalformedActions(t *testing.T) {
+	// §3b strict rejection: missing required fields, bad types, out-of-range
+	// cmds and half-present targets are hard errors — never silent.
+	for _, line := range []string{
+		`{"type":"actions"}`, // missing actions array
+		`{"type":"actions","actions":null}`,
+		`{"type":"actions","actions":"nope"}`,
+		`{"type":"actions","actions":[{}]}`,                                               // missing env_id + cmd
+		`{"type":"actions","actions":[{"cmd":1,"target_x":0,"target_y":0}]}`,              // missing env_id
+		`{"type":"actions","actions":[{"env_id":0,"target_x":0,"target_y":0}]}`,           // missing cmd
+		`{"type":"actions","actions":[{"env_id":0,"cmd":1}]}`,                             // missing target
+		`{"type":"actions","actions":[{"env_id":0,"cmd":1,"target_x":0}]}`,                // half target
+		`{"type":"actions","actions":[{"env_id":"0","cmd":0}]}`,                           // bad type
+		`{"type":"actions","actions":[{"env_id":0,"cmd":"1","target_x":0,"target_y":0}]}`, // bad type
+		`{"type":"actions","actions":[{"env_id":0,"cmd":1.5}]}`,                           // bad type
+		`{"type":"actions","actions":[{"env_id":0,"cmd":5}]}`,                             // cmd out of range
+		`{"type":"actions","actions":[{"env_id":0,"cmd":-1}]}`,                            // cmd out of range
+		`{"type":"actions","actions":[{"cmd":1,"target":{"x":5,"y":6}}]}`,                 // legacy nested shape (no env_id)
+	} {
+		if _, err := parseControlMessage([]byte(line)); err == nil {
+			t.Fatalf("line %q: want error, got nil", line)
+		}
+	}
+	// batch_seq is NOT required on the wire (§3b) and is ignored when present:
+	// the trainer shape must parse with or without it.
+	for _, line := range []string{
+		`{"type":"actions","actions":[{"env_id":0,"cmd":0}]}`,
+		`{"type":"actions","batch_seq":3,"actions":[{"env_id":0,"cmd":0}]}`,
+	} {
+		if _, err := parseControlMessage([]byte(line)); err != nil {
+			t.Fatalf("line %q: want nil error, got %v", line, err)
+		}
 	}
 }
 

@@ -49,8 +49,8 @@ func policyFor(obs game.Observation) game.Action {
 	return game.Action{Cmd: game.ActionMoveTo, Target: contract.Vec2{X: 100, Y: 75}}
 }
 
-// actionsFor derives one action per emitted env, in emitted (parallel) order,
-// reading the obs from the ring via the message's slot_indices.
+// actionsFor derives one action per emitted env, each carrying its own env_id
+// (§3b flat shape), reading the obs from the ring via slot_indices.
 func actionsFor(b ObsBatchReady, ring *ring, policy func(game.Observation) game.Action) []ActionMsg {
 	out := make([]ActionMsg, 0, len(b.SlotIndices))
 	for i := 0; i < len(b.SlotIndices); i++ {
@@ -60,9 +60,10 @@ func actionsFor(b ObsBatchReady, ring *ring, policy func(game.Observation) game.
 		}
 		obs := game.Observation{Width: 200, Height: 150, Planes: planes, Scalars: scalars}
 		act := policy(obs)
-		msg := ActionMsg{Cmd: int(act.Cmd)}
+		msg := ActionMsg{EnvID: b.EnvIDs[i], Cmd: int(act.Cmd)}
 		if act.Cmd != game.ActionSkip {
-			msg.Target = &CellTarget{X: act.Target.X, Y: act.Target.Y}
+			tx, ty := int(act.Target.X), int(act.Target.Y)
+			msg.TargetX, msg.TargetY = &tx, &ty
 		}
 		out = append(out, msg)
 	}
@@ -123,8 +124,8 @@ func TestFarmDeterminismSmoke(t *testing.T) {
 		}
 		// apply the same scripted actions to both farms
 		actions := actionsFor(bA, ringA, policyFor)
-		ioA.push(Actions{BatchSeq: int64(epoch + 1), Actions: actions})
-		ioB.push(Actions{BatchSeq: int64(epoch + 1), Actions: actions})
+		ioA.push(Actions{Type: MsgActions, Actions: actions})
+		ioB.push(Actions{Type: MsgActions, Actions: actions})
 	}
 
 	// Digests match when the farms agree on ticks (the scripted policy is
@@ -186,7 +187,7 @@ func TestFreezeLossless(t *testing.T) {
 
 	// The await phase resumes for the SAME batch; send the actions.
 	actions := actionsFor(b0, ring, policyFor)
-	io.push(Actions{BatchSeq: 1, Actions: actions})
+	io.push(Actions{Type: MsgActions, Actions: actions})
 
 	b1 := waitBatch(t, io, 2)
 
