@@ -243,28 +243,6 @@ func findUnitPos(snap contract.WorldSnapshot, id int64) (contract.Vec2, bool) {
 	return contract.Vec2{}, false
 }
 
-// commandName maps a CommandType to its log vocabulary.
-func commandName(t contract.CommandType) string {
-	switch t {
-	case contract.CmdMoveTo:
-		return "move-to"
-	case contract.CmdAttackMove:
-		return "attack-move"
-	case contract.CmdAttack:
-		return "attack"
-	case contract.CmdBuild:
-		return "build"
-	case contract.CmdBuildTower:
-		return "build-tower"
-	case contract.CmdDemolish:
-		return "demolish"
-	case contract.CmdSelect:
-		return "select"
-	default:
-		return fmt.Sprintf("cmd%d", uint8(t))
-	}
-}
-
 // exitReason names why the run ended for the log's end marker: a defeat
 // (game-over latch) is reported as "lost" — the run ended because the city
 // fell — otherwise the exit cause stands verbatim ("ctrl-c" on SIGINT,
