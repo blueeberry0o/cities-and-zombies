@@ -333,3 +333,109 @@ func TestDeterminismSourceScan(t *testing.T) {
 		t.Fatal("no non-test files were scanned")
 	}
 }
+
+// --- Story 11 T4: episode-loop determinism guarantees ---
+//
+// The tests below pin the guarantee that the headless episode loop is
+// deterministic: same params + same policy -> identical digest, outcome and
+// HUD across sequential and interleaved runs, with the new production files
+// (obs.go/action.go/episode.go) held to the same source audit as the rest
+// of the package.
+
+// TestEpisodeFileSourceScan pins the exact three files this task owns
+// against the same forbidden-pattern list the auto-glob audit uses. The
+// auto-glob (TestDeterminismSourceScan) covers every non-test file; this
+// test re-verifies the Story 11 files explicitly, so a glob change or a
+// regression that stops the audit from seeing these files fails here too.
+func TestEpisodeFileSourceScan(t *testing.T) {
+	files := []string{"obs.go", "action.go", "episode.go"}
+	for _, f := range files {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		content := string(src)
+		for _, pattern := range forbiddenDeterminismPatterns {
+			if strings.Contains(content, pattern) {
+				t.Errorf("%s: forbidden pattern %q found — keep the sim deterministic", f, pattern)
+			}
+		}
+		// The only randomness source allowed is the per-World seeded rng.
+		for _, line := range strings.Split(content, "\n") {
+			if strings.Contains(line, "rand.New") && !strings.Contains(line, "rand.New(rand.NewSource(") {
+				t.Errorf("%s: unseeded or non-standard rand source on line %q", f, strings.TrimSpace(line))
+			}
+		}
+	}
+}
+
+// TestEpisodeDeterminismAcrossRuns proves the episode loop's guarantee at
+// the integration level: an identical (seed, policy) produces an identical
+// digest, outcome and HUD across sequential re-runs, interleaved with an
+// independent episode (no cross-episode state leakage), and the independent
+// episode is itself digest-stable across re-runs.
+func TestEpisodeDeterminismAcrossRuns(t *testing.T) {
+	policy := func(obs Observation) Action {
+		return Action{Cmd: ActionMoveTo, Target: contract.Vec2{X: 100, Y: 75}}
+	}
+	params := EpisodeParams{Seed: 42, HorizonTicks: 300, ActInterval: 10}
+	independent := EpisodeParams{Seed: 99, HorizonTicks: 300, ActInterval: 10}
+
+	// Sequential baseline (A alone).
+	baseline := RunEpisode(params, policy)
+	// Interleaved: A, B, A, B, A — A must match the sequential baseline.
+	a1 := RunEpisode(params, policy)
+	b1 := RunEpisode(independent, policy)
+	a2 := RunEpisode(params, policy)
+	b2 := RunEpisode(independent, policy)
+	a3 := RunEpisode(params, policy)
+
+	for i, a := range []EpisodeOutcome{a1, a2, a3} {
+		if a.Digest != baseline.Digest {
+			t.Fatalf("re-run %d diverged: interleaved digest=%s sequential baseline=%s", i+1, a.Digest, baseline.Digest)
+		}
+		if a.Outcome != baseline.Outcome || a.Ticks != baseline.Ticks || a.Score != baseline.Score {
+			t.Fatalf("re-run %d diverged: outcome=%q ticks=%d score=%d (baseline %q/%d/%d)",
+				i+1, a.Outcome, a.Ticks, a.Score, baseline.Outcome, baseline.Ticks, baseline.Score)
+		}
+	}
+	if b1.Digest != b2.Digest {
+		t.Fatalf("independent episode diverged across re-runs: %s vs %s", b1.Digest, b2.Digest)
+	}
+	if a1.Digest == b1.Digest {
+		t.Fatalf("different seeds produced identical digests: %s", a1.Digest)
+	}
+}
+
+// TestEpisodePolicyChangesDigest proves the digest is policy-sensitive (not
+// a vacuous constant): a build-wall policy that actively mutates the sim
+// must produce a digest different from a pure skip policy, while still being
+// deterministic across re-runs.
+func TestEpisodePolicyChangesDigest(t *testing.T) {
+	warmup := func(obs Observation) Action {
+		// Deterministic mutating policy: try to build a wall at a fixed cell
+		// whenever the pool covers the cost, else skip.
+		if obs.Scalars[ObsScalarResources] >= float32(contract.WallCost)/float32(ObsResourcesCap) {
+			return Action{Cmd: ActionBuildWall, Target: contract.Vec2{X: 150, Y: 75}}
+		}
+		return Action{Cmd: ActionSkip}
+	}
+	skipPolicy := func(obs Observation) Action { return Action{Cmd: ActionSkip} }
+	params := EpisodeParams{Seed: 7, HorizonTicks: 400, ActInterval: 5}
+
+	built := RunEpisode(params, warmup)
+	skipped := RunEpisode(params, skipPolicy)
+	if built.Digest == skipped.Digest {
+		t.Fatalf("skip-policy digest equals build-policy digest (%s) — digest is not policy-sensitive", built.Digest)
+	}
+	// Determinism on the mutating side.
+	built2 := RunEpisode(params, warmup)
+	if built2.Digest != built.Digest {
+		t.Fatalf("build-policy re-run diverged: %s vs %s", built.Digest, built2.Digest)
+	}
+	// The mutating policy must actually have exercised the loop (not degenerate
+	// into an empty outcome).
+	if built.Kills <= 0 || built.Score <= 0 {
+		t.Fatalf("build-policy episode shows no activity (kills=%d score=%d)", built.Kills, built.Score)
+	}
+}
