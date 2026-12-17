@@ -15,7 +15,7 @@ Modules (landed so far):
   model       — ~20M-param medium CNN (AlphaZero-style), configurable
   ppo         — PPO trainer (T9): rollout, GAE, clipped-surrogate update
   masking     — action masking (T10): illegal-action masking
-  curriculum  — PARAM-based curriculum (T11): -wavegrowth/-waveinterval ramp
+  curriculum  — PARAM-based curriculum (T11): -wavegrowth/-waveinterval/-unit_count ramp
   export      — observation/action tensors archival (T12): npz + safetensors, versioned
   divergence  — command sequence + snapshots at decision points (T13): tensor diff
   protocol    — control-plane client + data-plane reader (protocol consumer)
