@@ -122,5 +122,5 @@ Each wave fits comfortably in 128k. Cross-wave dependencies are explicit (shapes
 - Wave 5 integration T18-T26 (all owners) — paused. [T18 Go-side half DONE 8206db3/6a12ed9: cross-process digest determinism test cmd/farm/crossproc_test.go; T21 coverage verified intact; trainer-side halves remain paused for Wave 5.]
 - [DONE 9da3dd6, merged 6925a7c] FARM: actions-envelope parser conforms to §3b flat trainer envelope; cross-language round-trip + determinism tests in cmd/farm/xlang_test.go (856cb5b).
 - [DONE 9da3dd6] FARM: control-plane diagnostics now go to stderr; stdout is strictly JSON-lines.
-- [IN FLIGHT — A4 throwaway agent] T16 curriculum delivery mechanism per protocol §3c (shape pinned 15e7e4e): trainer-side sender + farm-side episode-boundary applier + tests.
+- [DONE 6a2900a+5d8a031, merged 5d8a031] T16 curriculum delivery per §3c: trainer-side encoder/sender (ml/protocol.py, ml/curriculum.py params_message helper) + farm-side strict parse with episode-boundary-only application (cmd/farm) + cross-language tests; pytest baseline now 152 passed/1 skipped. Params-hash decision: per-episode hash covers the params each episode actually ran with (lead-approved).
 - T17 eval protocol (deferred expansion material, row 72).

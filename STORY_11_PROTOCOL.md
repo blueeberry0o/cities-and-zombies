@@ -102,9 +102,10 @@ Trainer -> farm actions message, canonical shape (reference: ml/protocol.py):
 - NO batch_seq on the wire: §3a's obs_batch_ready carries no sequence
   number, so the trainer cannot echo one. Staleness/backpressure is handled
   by the lockstep loop + freeze gate, not by a wire sequence.
-- The Go farm (cmd/farm) must parse exactly this shape. Until the farm-side
-  conformance fix lands (resume backlog), farm<->trainer non-skip actions do
-  NOT interoperate — recorded here deliberately; nobody silently reconciles.
+- The Go farm (cmd/farm) parses exactly this shape — conformance landed
+  2026-12-17 (FARM-2, 9da3dd6/6925a7c) and is guarded by the cross-language
+  round-trip tests (cmd/farm/xlang_test.go) so the seam cannot drift
+  silently again.
 - Control-plane diagnostics go to stderr, NEVER stdout (stdout is strictly
   JSON-lines).
 
