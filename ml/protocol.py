@@ -37,6 +37,7 @@ module is transport-agnostic (no implicit waiting).
 from __future__ import annotations
 
 import json
+import math
 import mmap
 import os
 import struct
@@ -57,8 +58,9 @@ FREEZE = "freeze"
 UNFREEZE = "unfreeze"
 EPISODE_END = "episode_end"
 SHUTDOWN = "shutdown"
+PARAMS = "params"
 
-CONTROL_MESSAGES = {OBS_BATCH_READY, ACTIONS, FREEZE, UNFREEZE, EPISODE_END, SHUTDOWN}
+CONTROL_MESSAGES = {OBS_BATCH_READY, ACTIONS, FREEZE, UNFREEZE, EPISODE_END, SHUTDOWN, PARAMS}
 
 MAGIC = b"CNZ-PDR1"
 VERSION = 1
@@ -178,6 +180,101 @@ def _parse_episode_end(raw: dict) -> EpisodeEnd:
         raise ControlProtocolError(f"malformed episode_end: {exc}") from exc
 
 
+# ---------------------------------------------------------------------------
+# §3c curriculum params message (trainer -> farm, FROZEN wire shape)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class ParamsMessage:
+    """The §3c curriculum ramp message (STORY_11_PROTOCOL.md §3c).
+
+    Flat wire shape, trainer -> farm control plane, NO ack/seq:
+
+        {"type":"params","wave_growth":<float>,"wave_interval":<int>,"num_units":<int>}
+
+    The farm applies the values at EPISODE BOUNDARIES only (never
+    mid-episode; mid-episode mutation is a determinism hazard). Validation
+    here mirrors the farm's strict parser: wrong types and missing fields
+    are hard errors, never silent.
+
+    Ranges (same discipline as the farm's config validation):
+      wave_growth   — finite number > 0 (game/ clamps <= 0, but a
+                      non-positive growth is a malformed curriculum value)
+      wave_interval — int >= 1 (ticks between waves)
+      num_units     — int >= 0 (0 is a legitimate hard-curriculum setting)
+
+    bool is rejected wherever an int/float is required (bool is an int
+    subclass in Python; it is not a protocol number).
+    """
+
+    wave_growth: float
+    wave_interval: int
+    num_units: int
+
+    def __post_init__(self) -> None:
+        if isinstance(self.wave_growth, bool) or not isinstance(self.wave_growth, (int, float)):
+            raise ControlProtocolError(
+                f"params: wave_growth must be a number, got {type(self.wave_growth).__name__}"
+            )
+        if not math.isfinite(self.wave_growth):
+            raise ControlProtocolError(f"params: wave_growth must be finite, got {self.wave_growth!r}")
+        if self.wave_growth <= 0:
+            raise ControlProtocolError(f"params: wave_growth must be > 0, got {self.wave_growth!r}")
+        for name, value, lo in (
+            ("wave_interval", self.wave_interval, 1),
+            ("num_units", self.num_units, 0),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ControlProtocolError(
+                    f"params: {name} must be an int, got {type(value).__name__}"
+                )
+            if value < lo:
+                raise ControlProtocolError(f"params: {name} must be >= {lo}, got {value!r}")
+
+    def as_wire(self) -> dict:
+        """The exact §3c flat wire shape (wave_growth normalized to float)."""
+        return {
+            "type": PARAMS,
+            "wave_growth": float(self.wave_growth),
+            "wave_interval": int(self.wave_interval),
+            "num_units": int(self.num_units),
+        }
+
+
+def build_params_message(wave_growth: float, wave_interval: int, num_units: int) -> dict:
+    """Encode the §3c params message (flat shape, exactly three fields).
+
+    The single encoding path for the trainer -> farm curriculum ramp; the
+    future training loop calls this (directly, or via
+    ml.curriculum.params_message) to deliver the curriculum to the farm.
+    """
+    msg = ParamsMessage(
+        wave_growth=wave_growth,
+        wave_interval=wave_interval,
+        num_units=num_units,
+    ).as_wire()
+    return _parse_message(msg)
+
+
+def parse_params_message(raw: dict) -> ParamsMessage:
+    """Strictly decode a received §3c params message.
+
+    Mirrors the farm's input discipline: missing fields, wrong types and
+    out-of-range values are ControlProtocolError — never silent.
+    """
+    _parse_message(raw)
+    if raw.get("type") != PARAMS:
+        raise ControlProtocolError(f"expected params, got {raw.get('type')!r}")
+    try:
+        return ParamsMessage(
+            wave_growth=raw["wave_growth"],
+            wave_interval=raw["wave_interval"],
+            num_units=raw["num_units"],
+        )
+    except KeyError as exc:
+        raise ControlProtocolError(f"malformed params: missing required field {exc}") from exc
+
+
 def build_actions_message(actions: list[ActionPayload]) -> dict:
     msg = {"type": ACTIONS, "actions": [a.__dict__ for a in actions]}
     return _parse_message(msg)
@@ -270,6 +367,18 @@ class ControlPlaneClient:
 
     def send_actions(self, actions: list[ActionPayload]) -> dict:
         msg = build_actions_message(actions)
+        self.transport.write_line(json.dumps(msg))
+        return msg
+
+    def send_params(self, wave_growth: float, wave_interval: int, num_units: int) -> dict:
+        """Send the §3c curriculum params message (trainer -> farm).
+
+        The farm applies the values at EPISODE BOUNDARIES only (§3c). The
+        message is validated on the way out (same strict discipline as the
+        farm's parser): malformed values raise ControlProtocolError here,
+        never reach the wire.
+        """
+        msg = build_params_message(wave_growth, wave_interval, num_units)
         self.transport.write_line(json.dumps(msg))
         return msg
 

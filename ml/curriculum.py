@@ -28,24 +28,25 @@ The farm applies the dict via its per-episode EpisodeParams.Configure closure
 (game/episode.go): func(w *game.World) { w.SetWaveGrowth(g); w.SetWaveInterval(i);
 w.SetNumUnits(n) }.
 
-Delivery (planned, T16 — deferred to backlog; DO NOT wire in Wave 3/5 v1):
-the intended T16 mechanism is a control-plane "params" message from the
-trainer (source of truth) to the farm, which resolves the per-episode
-values and applies them through EpisodeParams.Configure per episode. For
-v1 integration the farm runs on static startup flags
-(-wavegrowth/-waveinterval/-numunits); this schedule module is the single
-source of truth for the ramp and is NOT wired to the farm yet. The message
-shape is deliberately NOT defined here — the frozen protocol
-(STORY_11_PROTOCOL.md / §3a) is authoritative and this module must not
-invent a message into it; T16 will define it separately.
+Delivery (landed, T16): the control-plane "params" message (§3c, FROZEN
+shape defined in STORY_11_PROTOCOL.md — NOT here) carries the ramp from
+the trainer (source of truth) to the farm, which applies it at EPISODE
+BOUNDARIES only. `params_message(Curriculum(), progress)` maps
+params_for(progress) onto the §3c wire message; the trainer sends it via
+ControlPlaneClient.send_params (or build_params_message). For v1
+integration the farm also accepts the same knobs as static startup flags
+(-wavegrowth/-waveinterval/-numunits); this schedule module remains the
+single source of truth for the ramp.
 `configure_params(progress)` / `params.as_configure_params()`
 (shape: {wave_growth, wave_interval, num_units}) are the stable API
-surface T16 will consume.
+surface the §3c mapping consumes.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from ml import protocol
 
 # Shipped defaults (verified read-only on main: game/waves.go:46 and game/units.go:38;
 # both flag-defaults print the same numbers).
@@ -184,3 +185,23 @@ class Curriculum:
     def configure_params(self, progress: float) -> dict:
         """Per-episode params in the farm's Configure shape (num_units)."""
         return self.params_for(progress).as_configure_params()
+
+
+def params_message(curriculum: Curriculum, progress: float) -> dict:
+    """Map params_for(progress) onto the §3c wire message (STORY_11_PROTOCOL.md).
+
+    The §3c curriculum ramp message is trainer -> farm, flat shape, FROZEN
+    (defined in STORY_11_PROTOCOL.md §3c — this module does NOT invent the
+    shape; ml.protocol.build_params_message is the single encoder):
+
+        {"type":"params","wave_growth":<float>,"wave_interval":<int>,"num_units":<int>}
+
+    `progress` is clipped to [0, 1] by params_for exactly as always. The
+    farm applies the message at EPISODE BOUNDARIES only (§3c).
+    """
+    p = curriculum.params_for(progress)
+    return protocol.build_params_message(
+        wave_growth=p.wave_growth,
+        wave_interval=p.wave_interval,
+        num_units=p.unit_count,
+    )
