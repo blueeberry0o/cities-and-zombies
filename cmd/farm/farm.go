@@ -29,6 +29,7 @@ import (
 	"fmt"
 	stdio "io"
 	"os"
+	"strconv"
 
 	"citiesandzombies/contract"
 	"citiesandzombies/game"
@@ -81,6 +82,7 @@ type farm struct {
 	diag          stdio.Writer
 	batchActive   []*envState
 	pending       *pendingBatch
+	pendingParams *ParamsMsg // §3c curriculum params queued until an episode boundary
 	shutdown      bool
 	episodesEnded int64
 }
@@ -202,13 +204,59 @@ func (f *farm) checkEpisodeEnd(io farmIO, e *envState, snap contract.WorldSnapsh
 	f.emitEpisodeEnd(io, e, outcome, snap)
 }
 
+// queueParams records a §3c curriculum params message (trainer -> farm).
+// §3c: the farm applies new params at EPISODE BOUNDARIES ONLY — never
+// mid-episode (mid-episode mutation is a determinism hazard; the episode
+// boundary is the clean state transition). The message is queued here and
+// applied by applyPendingParams when a slot is refilled (the boundary);
+// no ack/seq on the wire — lockstep + the freeze gate provide ordering.
+// Last message wins while no boundary has occurred.
+func (f *farm) queueParams(msg ParamsMsg) {
+	f.pendingParams = &msg
+}
+
+// applyPendingParams applies any queued §3c curriculum params to the farm
+// config at an episode boundary (called from refill when a dead slot is
+// replaced — the ONLY legal application point per §3c). Live episodes are
+// untouched: each envState carries its own Params copy and its world was
+// already built, so a mid-flight episode can never observe the change; the
+// new values take effect on the episodes built after this point (paramsFor
+// reads f.cfg). Old->new is logged to stderr (diagnostics are stderr-only,
+// §3b).
+//
+// Params-hash interaction (T16 decision): episode_end.params_hash stays the
+// per-episode hash of the Params that episode actually ran with (params.go).
+// A runtime curriculum change therefore changes the hash of SUBSEQUENT
+// episodes — deliberate: the hash exists so the trainer/checkpoint can
+// attribute an outcome to its exact configuration, and freezing it at the
+// startup values would misattribute every post-change episode. Reproducibility
+// is unaffected: a replay of a given episode uses that episode's own hashed
+// knobs (seed derivation included).
+func (f *farm) applyPendingParams() {
+	p := f.pendingParams
+	if p == nil {
+		return // nothing queued: no-op (refill calls this per dead slot)
+	}
+	f.pendingParams = nil
+	oldGrowth, oldInterval, oldUnits := f.cfg.waveGrowth, f.cfg.waveInt, f.cfg.numUnits
+	f.cfg.waveGrowth = p.WaveGrowth
+	f.cfg.waveInt = p.WaveInterval
+	f.cfg.numUnits = p.NumUnits
+	f.diagf("farm: curriculum params applied at episode boundary: wave_growth %s -> %s, wave_interval %d -> %d, num_units %d -> %d\n",
+		strconv.FormatFloat(oldGrowth, 'g', -1, 64), strconv.FormatFloat(p.WaveGrowth, 'g', -1, 64),
+		oldInterval, p.WaveInterval, oldUnits, p.NumUnits)
+}
+
 // refill replaces dead slots with fresh episodes (fresh seeds, monotonic
-// episodeSeq), keeping the pool at batch size.
+// episodeSeq), keeping the pool at batch size. A queued §3c params message
+// is applied here — at the episode boundary — before the fresh episodes are
+// built (applyPendingParams), so the refilled episodes carry the new knobs.
 func (f *farm) refill() {
 	for i, e := range f.pool {
 		if e.active {
 			continue
 		}
+		f.applyPendingParams()
 		f.pool[i] = newEnv(i, f.paramsFor(f.nextEp), f.nextEp)
 		f.nextEp++
 	}
@@ -385,6 +433,9 @@ epoch:
 				} else {
 					f.diagf("farm: ignoring actions batch while no batch is in flight (%d actions)\n", len(msg.Actions))
 				}
+			case ParamsMsg:
+				// §3c: queued, applied at the next episode boundary.
+				f.queueParams(msg)
 			case ShutdownMsg:
 				f.emitShutdown(io, "shutdown")
 				return nil
@@ -420,6 +471,9 @@ epoch:
 						// no-op: not frozen
 					case ShutdownMsg:
 						f.shutdown = true
+					case ParamsMsg:
+						// §3c: queued, applied at the next episode boundary.
+						f.queueParams(m.(ParamsMsg))
 					case Actions:
 						f.diagf("farm: ignoring actions before an obs_batch_ready was emitted\n")
 					default:
@@ -460,6 +514,11 @@ epoch:
 			f.gate.Freeze()
 		case UnfreezeMsg:
 			f.gate.Unfreeze()
+		case ParamsMsg:
+			// §3c: queued, applied at the next episode boundary — never
+			// applied to the in-flight batch (mid-episode mutation is a
+			// determinism hazard).
+			f.queueParams(msg)
 		case ShutdownMsg:
 			f.emitShutdown(io, "shutdown")
 			return nil

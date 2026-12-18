@@ -36,12 +36,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 
 	"citiesandzombies/contract"
 	"citiesandzombies/game"
 )
 
-// Control-plane message types (frozen set, STORY_11_PROTOCOL.md §3).
+// Control-plane message types (frozen set, STORY_11_PROTOCOL.md §3/§3c).
 const (
 	MsgObsBatchReady = "obs_batch_ready"
 	MsgActions       = "actions"
@@ -49,6 +50,7 @@ const (
 	MsgUnfreeze      = "unfreeze"
 	MsgEpisodeEnd    = "episode_end"
 	MsgShutdown      = "shutdown"
+	MsgParams        = "params" // §3c curriculum ramp (trainer -> farm)
 )
 
 // ObsBatchReady is the farm -> trainer batch-ready signal (§3a, FROZEN). The
@@ -85,6 +87,67 @@ type ActionMsg struct {
 type Actions struct {
 	Type    string      `json:"type"`
 	Actions []ActionMsg `json:"actions"`
+}
+
+// ParamsMsg is the §3c curriculum ramp message (trainer -> farm, FROZEN wire
+// shape): {"type":"params","wave_growth":<float>,"wave_interval":<int>,
+// "num_units":<int>}. Flat, no ack/seq: the trainer is the source of truth
+// (ml/curriculum.py params_for), the farm is an applier. The farm applies the
+// values at EPISODE BOUNDARIES only — never mid-episode (§3c determinism
+// rule); the scheduler queues the message and applies it when a slot is
+// refilled (farm.go refill -> applyPendingParams).
+type ParamsMsg struct {
+	Type         string  `json:"type"`
+	WaveGrowth   float64 `json:"wave_growth"`
+	WaveInterval int64   `json:"wave_interval"`
+	NumUnits     int     `json:"num_units"`
+}
+
+// paramsWire is the raw §3c shape used at parse time. Pointer fields
+// distinguish "absent" from "zero", which is what the strict missing-field
+// discipline needs (same pattern as actionWire): all three fields are
+// REQUIRED; wrong JSON types are hard errors from encoding/json.
+type paramsWire struct {
+	WaveGrowth   *float64 `json:"wave_growth"`
+	WaveInterval *int64   `json:"wave_interval"`
+	NumUnits     *int     `json:"num_units"`
+}
+
+// parseParamsMessage decodes and validates one §3c params line. Hard error on
+// any malformed shape: missing field, wrong JSON type, out-of-range value —
+// never silent (same discipline as parseAction). Validation ranges mirror the
+// farm's config validation: wave_interval >= 1, num_units >= 0; wave_growth
+// must be finite and > 0 (game/ clamps <= 0, but a non-positive growth is a
+// malformed curriculum value — rejected at the boundary, never silently fixed).
+func parseParamsMessage(line []byte) (ParamsMsg, error) {
+	var w paramsWire
+	if err := json.Unmarshal(line, &w); err != nil {
+		return ParamsMsg{}, fmt.Errorf("protocol: params: malformed: %w", err)
+	}
+	if w.WaveGrowth == nil {
+		return ParamsMsg{}, fmt.Errorf("protocol: params: missing required field wave_growth")
+	}
+	if w.WaveInterval == nil {
+		return ParamsMsg{}, fmt.Errorf("protocol: params: missing required field wave_interval")
+	}
+	if w.NumUnits == nil {
+		return ParamsMsg{}, fmt.Errorf("protocol: params: missing required field num_units")
+	}
+	if math.IsNaN(*w.WaveGrowth) || math.IsInf(*w.WaveGrowth, 0) || *w.WaveGrowth <= 0 {
+		return ParamsMsg{}, fmt.Errorf("protocol: params: wave_growth must be finite and > 0 (got %v)", *w.WaveGrowth)
+	}
+	if *w.WaveInterval < 1 {
+		return ParamsMsg{}, fmt.Errorf("protocol: params: wave_interval must be >= 1 (got %d)", *w.WaveInterval)
+	}
+	if *w.NumUnits < 0 {
+		return ParamsMsg{}, fmt.Errorf("protocol: params: num_units must be >= 0 (got %d)", *w.NumUnits)
+	}
+	return ParamsMsg{
+		Type:         MsgParams,
+		WaveGrowth:   *w.WaveGrowth,
+		WaveInterval: *w.WaveInterval,
+		NumUnits:     *w.NumUnits,
+	}, nil
 }
 
 // EpisodeEnd is the farm -> trainer termination signal for one episode
@@ -209,6 +272,8 @@ func parseControlMessage(line []byte) (any, error) {
 		return nil, fmt.Errorf("protocol: malformed JSON: %w", err)
 	}
 	switch head.Type {
+	case MsgParams:
+		return parseParamsMessage(line)
 	case MsgActions:
 		var raw struct {
 			Type    string            `json:"type"`

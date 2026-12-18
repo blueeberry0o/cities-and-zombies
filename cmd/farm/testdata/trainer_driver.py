@@ -19,6 +19,12 @@ trainer implementations):
 Modes:
   mixed    env 0 skips; envs 1..3 move-to (non-skip) — the interop case
   allskip  every env skips — the control for "non-skip changes state"
+  params   every env skips, AND the trainer sends one §3c curriculum
+           params message ({"type":"params","wave_growth":2.0,
+           "wave_interval":50,"num_units":0}) via
+           ControlPlaneClient.send_params right after the first
+           obs_batch_ready — the Go farm must apply it at the next
+           episode boundary (T16 cross-language round-trip)
 
 Usage: trainer_driver.py MODE RING_PATH RESULT_PATH
 
@@ -55,7 +61,7 @@ class StdioTransport:
 
 def actions_for(mode: str, env_ids: list[int]) -> list[P.ActionPayload]:
     """Trainer-shaped §3b actions: flat env_id/cmd/target_x/target_y."""
-    if mode == "allskip":
+    if mode in ("allskip", "params"):
         return [P.ActionPayload(env_id=e, cmd=0) for e in env_ids]
     if mode == "mixed":
         # env 0 skips (no meaningful target); envs 1..3 move-to, distinct
@@ -81,10 +87,20 @@ def main() -> int:
     first_env_ids = list(ob.env_ids)
     print(f"driver: first batch env_ids={first_env_ids} schema={ob.schema_version}",
           file=sys.stderr)
+    if mode == "params":
+        # §3c curriculum ramp: the trainer is the source of truth. Self-check
+        # the encoder (strict shape + ranges) before putting it on the wire;
+        # the farm's parser is the consumer of record.
+        m = P.build_params_message(wave_growth=2.0, wave_interval=50, num_units=0)
+        parsed = P.parse_params_message(m)
+        assert parsed.wave_growth == 2.0 and parsed.wave_interval == 50 and parsed.num_units == 0
+        client.send_params(wave_growth=2.0, wave_interval=50, num_units=0)
+        print("driver: sent §3c params message", file=sys.stderr)
     # Answer the FIRST batch like any other obs_batch_ready.
     client.send_actions(actions_for(mode, ob.env_ids))
 
     ends: list[object] = []
+    ends_detail: list[dict] = []
     n_batches = 0
     slot_count = 0
     slot_bytes = 0
@@ -106,6 +122,8 @@ def main() -> int:
             elif mtype == "episode_end":
                 P._parse_episode_end(raw)  # validates schema_version + outcome
                 ends.append(raw.get("digest"))
+                ends_detail.append({"episode_seq": raw.get("episode_seq"),
+                                    "params_hash": raw.get("params_hash")})
             # freeze/unfreeze/shutdown: unexpected in this flow; ignored.
 
     # Best-effort clean termination signal (the farm may already be gone).
@@ -133,6 +151,7 @@ def main() -> int:
         "sha256": sha,
         "ends": len(ends),
         "digests": sorted(str(e) for e in ends),
+        "ends_detail": sorted(ends_detail, key=lambda d: d["episode_seq"] or 0),
         "n_batches": n_batches,
     }
     result_path.write_text(json.dumps(result, sort_keys=True))

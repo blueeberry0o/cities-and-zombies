@@ -30,6 +30,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -98,15 +99,24 @@ func buildFarmBinary(t *testing.T) string {
 
 // xlangRunResult mirrors the Python driver's result JSON.
 type xlangRunResult struct {
-	Mode          string   `json:"mode"`
-	SchemaVersion int      `json:"schema_version"`
-	FirstEnvIDs   []int    `json:"first_env_ids"`
-	SlotCount     int      `json:"slot_count"`
-	SlotBytes     int      `json:"slot_bytes"`
-	SHA256        string   `json:"sha256"`
-	Ends          int      `json:"ends"`
-	Digests       []string `json:"digests"`
-	NBatches      int      `json:"n_batches"`
+	Mode          string      `json:"mode"`
+	SchemaVersion int         `json:"schema_version"`
+	FirstEnvIDs   []int       `json:"first_env_ids"`
+	SlotCount     int         `json:"slot_count"`
+	SlotBytes     int         `json:"slot_bytes"`
+	SHA256        string      `json:"sha256"`
+	Ends          int         `json:"ends"`
+	Digests       []string    `json:"digests"`
+	EndsDetail    []endDetail `json:"ends_detail"`
+	NBatches      int         `json:"n_batches"`
+}
+
+// endDetail is one episode_end record as the driver collected it: the episode
+// sequence and the per-episode params hash (protocol §5) — the observable
+// attribution of an outcome to the exact configuration it ran under.
+type endDetail struct {
+	EpisodeSeq int64  `json:"episode_seq"`
+	ParamsHash string `json:"params_hash"`
 }
 
 // pipeIO bridges an in-process farm's control plane to a Python trainer
@@ -177,8 +187,9 @@ func (p *pipeIO) PeekMessage() (any, bool, error) {
 
 // runTrainerScenario starts the Python trainer driver against an in-process
 // farm bridged by pipes and returns the driver's result, the farm (for direct
-// world inspection) and the ring path.
-func runTrainerScenario(t *testing.T, mode string, cfg config) (xlangRunResult, *farm, string) {
+// world inspection) and the ring path. diag receives the farm's stderr
+// diagnostics (nil = os.Stderr).
+func runTrainerScenario(t *testing.T, mode string, cfg config, diag io.Writer) (xlangRunResult, *farm, string) {
 	t.Helper()
 	tmp := t.TempDir()
 	ringPath := filepath.Join(tmp, "ring.bin")
@@ -190,6 +201,9 @@ func runTrainerScenario(t *testing.T, mode string, cfg config) (xlangRunResult, 
 	}
 	t.Cleanup(func() { r.close() })
 	f := newFarm(cfg, r)
+	if diag != nil {
+		f.diag = diag
+	}
 
 	// Two pipes: go -> python (farm stdin) and python -> go (farm stdout).
 	pyInR, pyInW, err := os.Pipe()
@@ -263,12 +277,12 @@ func TestCrossLanguageTrainerShapeRoundTrip(t *testing.T) {
 	}
 	cfg := xlangConfig(4, 6)
 
-	res1, f1, ring1 := runTrainerScenario(t, "mixed", cfg)
+	res1, f1, ring1 := runTrainerScenario(t, "mixed", cfg, os.Stderr)
 	// Determinism (mission 5): same seed + same action sequence => identical
 	// digest chain through the fixed path, independent run.
-	res2, _, _ := runTrainerScenario(t, "mixed", cfg)
+	res2, _, _ := runTrainerScenario(t, "mixed", cfg, os.Stderr)
 	// Control: every action is a skip (§3b cmd 0, no meaningful target).
-	resSkip, fSkip, _ := runTrainerScenario(t, "allskip", cfg)
+	resSkip, fSkip, _ := runTrainerScenario(t, "allskip", cfg, os.Stderr)
 
 	// §3b wire: the driver's ActionPayload batches only parse against the
 	// fixed §3b parser; the schema version is pinned end to end.
@@ -338,6 +352,16 @@ func TestFarmBinaryHardErrorsOnMalformedInput(t *testing.T) {
 		{"cmd-out-of-range", `{"type":"actions","actions":[{"env_id":0,"cmd":9}]}`},
 		{"missing-actions-array", `{"type":"actions"}`},
 		{"farm-only-message", `{"type":"obs_batch_ready"}`},
+		// §3c params discipline: missing fields / wrong types / out-of-range
+		// values are hard errors, never silent (same as the actions cases).
+		{"params-all-missing", `{"type":"params"}`},
+		{"params-missing-num-units", `{"type":"params","wave_growth":2.0,"wave_interval":50}`},
+		{"params-string-growth", `{"type":"params","wave_growth":"2.0","wave_interval":50,"num_units":0}`},
+		{"params-string-interval", `{"type":"params","wave_growth":2.0,"wave_interval":"50","num_units":0}`},
+		{"params-bool-units", `{"type":"params","wave_growth":2.0,"wave_interval":50,"num_units":true}`},
+		{"params-zero-growth", `{"type":"params","wave_growth":0,"wave_interval":50,"num_units":0}`},
+		{"params-zero-interval", `{"type":"params","wave_growth":2.0,"wave_interval":0,"num_units":0}`},
+		{"params-negative-units", `{"type":"params","wave_growth":2.0,"wave_interval":50,"num_units":-1}`},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -500,6 +524,62 @@ func runBinarySession(t *testing.T, bin string) []string {
 		t.Fatalf("episode ends = %d, want 4", res.Ends)
 	}
 	return res.Digests
+}
+
+// TestCrossLanguageParamsMessageApplied is the T16 cross-language round-trip:
+// the Python-side encoder (ml/protocol.py build_params_message /
+// ControlPlaneClient.send_params) emits the §3c params message; the Go farm
+// parses it and APPLIES it at the episode boundary — never mid-episode.
+//
+// Proof that the per-World knobs actually changed on a live params message:
+// every episode_end carries the params_hash of the exact per-episode Params
+// that episode ran under. The initial pool (episode_seq 0..batch-1) ran with
+// the startup knobs; the boundary-refilled episodes (seq >= batch) ran with
+// the §3c message knobs (wave_growth 2.0, wave_interval 50, num_units 0) —
+// the hashes must match the farm-side Params.hash() of those exact values.
+func TestCrossLanguageParamsMessageApplied(t *testing.T) {
+	cfg := xlangConfig(4, 20)
+	cfg.maxEpisodes = 8 // 4 initial envs (startup params) + 4 refilled (curriculum params)
+	diag := &syncBuffer{}
+	res, f, _ := runTrainerScenario(t, "params", cfg, diag)
+
+	if res.Ends != 8 || len(res.EndsDetail) != 8 {
+		t.Fatalf("episode ends = %d, ends_detail = %d; want 8/8", res.Ends, len(res.EndsDetail))
+	}
+	// The farm applied the message (a boundary occurred during the run).
+	if f.cfg.waveGrowth != 2.0 || f.cfg.waveInt != 50 || f.cfg.numUnits != 0 {
+		t.Fatalf("farm cfg after run = (%v, %d, %d), want (2, 50, 0)", f.cfg.waveGrowth, f.cfg.waveInt, f.cfg.numUnits)
+	}
+	// Old->new application log on stderr (§3c; stderr-only diagnostics).
+	log := diag.Bytes()
+	for _, want := range []string{"wave_growth 1.2 -> 2", "wave_interval 100 -> 50", "num_units 4 -> 0"} {
+		if !strings.Contains(string(log), want) {
+			t.Fatalf("farm stderr missing %q; got: %s", want, log)
+		}
+	}
+	// Per-episode attribution: episode_seq 0..3 ran with the startup knobs;
+	// the boundary-refilled episodes ran with the §3c message knobs. Each
+	// episode_end.params_hash must equal the hash of that exact configuration.
+	for _, d := range res.EndsDetail {
+		want := Params{
+			Seed:         cfg.seed + d.EpisodeSeq,
+			HorizonTicks: cfg.horizon,
+			ActInterval:  cfg.actInterval,
+			WaveGrowth:   cfg.waveGrowth,
+			WaveInterval: cfg.waveInt,
+			ScoreWeight:  cfg.scoreWt,
+			NumUnits:     cfg.numUnits,
+		}
+		if d.EpisodeSeq >= int64(cfg.batch) {
+			want.WaveGrowth = 2.0
+			want.WaveInterval = 50
+			want.NumUnits = 0
+		}
+		if want.hash() != d.ParamsHash {
+			t.Fatalf("episode_seq %d: params_hash = %s, want %s (episode ran under %+v)",
+				d.EpisodeSeq, d.ParamsHash, want.hash(), want)
+		}
+	}
 }
 
 // syncBuffer is a mutex-guarded bytes.Buffer for the stdout capture.
